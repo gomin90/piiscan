@@ -78,8 +78,8 @@ impl AiEngine {
             match models.find(key) {
                 Some(m) if m.kind == ModelKind::JudgeGguf => {
                     let path = models.primary_path(&m);
-                    if path.is_file() && models.verify(&m) {
-                        judge_model_path = Some(path);
+                    if path.as_ref().is_ok_and(|p| p.is_file()) && models.verify(&m) {
+                        judge_model_path = Some(path.expect("path validated above"));
                         status.judge_model = Some(m.display_name.clone());
                         #[cfg(feature = "ai-llama")]
                         {
@@ -110,8 +110,8 @@ impl AiEngine {
             match models.find(key) {
                 Some(m) if m.kind == ModelKind::NerOnnx => {
                     let dir = models.model_dir(&m.key);
-                    if dir.is_dir() && models.verify(&m) {
-                        ner_model_dir = Some(dir);
+                    if dir.as_ref().is_ok_and(|d| d.is_dir()) && models.verify(&m) {
+                        ner_model_dir = Some(dir.expect("dir validated above"));
                         status.ner_model = Some(m.display_name.clone());
                         #[cfg(feature = "ai-onnx")]
                         {

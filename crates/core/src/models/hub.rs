@@ -1,7 +1,8 @@
 //! Minimal Hugging Face Hub REST client: model search, file listing, and
 //! streaming downloads with SHA-256 verification. Only used for the one-time
 //! model download; all inference stays local afterwards.
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context as _, Result};
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,47 @@ pub struct DownloadProgress {
     pub total: Option<u64>,
 }
 
+/// Percent-encode each `/`-separated segment of an HF repo id or file path
+/// (slashes stay as structural separators). Pure function — no network (B4).
+fn encode_segments(s: &str) -> String {
+    s.split('/')
+        .map(crate::db::connection::url_encode)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Pure URL builders (unit-testable without network).
+fn model_info_url(repo: &str) -> String {
+    format!("{HF_BASE}/api/models/{}?files=true", encode_segments(repo))
+}
+
+fn resolve_url(repo: &str, path: &str) -> String {
+    format!(
+        "{HF_BASE}/{}/resolve/main/{}",
+        encode_segments(repo),
+        encode_segments(path)
+    )
+}
+
+/// Unique `.part` temp name: `{stem}.{pid}.{nanos}.{uuid8}.part` — a fixed
+/// `.part` name collides across concurrent downloads of the same file (S4).
+fn unique_part_name(dest: &Path) -> PathBuf {
+    let stem = dest
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "piiscan".into());
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let uuid = uuid::Uuid::new_v4().to_string();
+    let tag = &uuid[..8];
+    dest.with_file_name(format!(
+        "{stem}.{id}.{nanos}.{tag}.part",
+        id = std::process::id()
+    ))
+}
+
 pub struct HubClient {
     http: reqwest::Client,
 }
@@ -85,7 +127,7 @@ impl HubClient {
 
     /// Full model info including the file list.
     pub async fn model_info(&self, repo: &str) -> Result<HubModelInfo> {
-        let url = format!("{HF_BASE}/api/models/{repo}?files=true");
+        let url = model_info_url(repo);
         let resp = self.http.get(&url).send().await?;
         if !resp.status().is_success() {
             bail!("HF model info failed for {repo}: HTTP {}", resp.status());
@@ -107,17 +149,21 @@ impl HubClient {
         dest: &Path,
         on_progress: &(dyn Fn(DownloadProgress) + Send + Sync),
     ) -> Result<(u64, String)> {
-        let url = format!("{HF_BASE}/{repo}/resolve/main/{path}");
+        let url = resolve_url(repo, path);
         let resp = self.http.get(&url).send().await?;
         if !resp.status().is_success() {
             bail!("download failed for {repo}/{path}: HTTP {}", resp.status());
         }
         let total = resp.content_length();
-        let part = dest.with_extension("part");
+        let part = unique_part_name(dest);
         if let Some(parent) = part.parent() {
-            std::fs::create_dir_all(parent)?;
+            crate::config::create_dir_private(parent)?;
         }
-        let mut file = tokio::fs::File::create(&part).await?;
+        let mut file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&part)
+            .await?;
         let mut hasher = Sha256::new();
         let mut downloaded: u64 = 0;
         let mut stream = resp.bytes_stream();
@@ -150,6 +196,40 @@ impl Default for HubClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolve_url_keeps_plain_ids_and_encodes_unsafe_chars() {
+        assert_eq!(
+            resolve_url("gomin90/model", "snapshots/abc/w.bin"),
+            "https://huggingface.co/gomin90/model/resolve/main/snapshots/abc/w.bin"
+        );
+        let url = resolve_url("own er/name", "a b/c?d");
+        assert!(!url.contains(' '), "raw space must be encoded: {url}");
+        assert!(
+            url.contains("own%20er/name"),
+            "owner segment encoded: {url}"
+        );
+        assert!(url.contains("a%20b/c%3Fd"), "path segment encoded: {url}");
+    }
+
+    #[test]
+    fn model_info_url_encodes_repo_segments() {
+        assert_eq!(
+            model_info_url("a/b"),
+            "https://huggingface.co/api/models/a/b?files=true"
+        );
+        assert!(model_info_url("x y/z").contains("x%20y/z"));
+    }
+
+    #[test]
+    fn part_names_are_unique_per_call() {
+        let dest = Path::new("/tmp/piiscan-models/k/model.safetensors");
+        let a = unique_part_name(dest);
+        let b = unique_part_name(dest);
+        assert_ne!(a, b, "part names must never repeat");
+        assert_eq!(a.extension().and_then(|e| e.to_str()), Some("part"));
+        assert!(a.starts_with("/tmp/piiscan-models/k"));
+    }
 
     /// Live network test against the real HF API.
     /// Run explicitly: cargo test -p piiscan-core --lib -- --ignored --nocapture

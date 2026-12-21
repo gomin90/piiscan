@@ -1,5 +1,10 @@
 //! Application configuration & persistent settings.
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -51,9 +56,30 @@ impl AppPaths {
             self.runs_dir(),
             self.logs_dir(),
         ] {
-            std::fs::create_dir_all(&d)
-                .with_context(|| format!("failed to create {}", d.display()))?;
+            create_dir_private(&d)?;
         }
+        Ok(())
+    }
+}
+
+/// Create a directory tree with owner-only permissions (0o700) on unix.
+/// Non-unix platforms fall back to plain `create_dir_all` (no-op).
+/// Used for every piiscan-owned directory (data/models/runs/logs and
+/// atomic-write parents) so nothing is group/world accessible (R3).
+pub(crate) fn create_dir_private(dir: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .recursive(true)
+            .create(dir)
+            .with_context(|| format!("failed to create {}", dir.display()))?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("failed to create {}", dir.display()))?;
         Ok(())
     }
 }
@@ -122,14 +148,46 @@ pub fn save_settings(paths: &AppPaths, settings: &Settings) -> Result<()> {
     write_json_atomic(&paths.settings_file(), settings)
 }
 
+/// Unique temp-file name for `path`: `{stem}.{pid}.{nanos}.{uuid8}.tmp`.
+/// A fixed `{stem}.tmp` name collides across concurrent writers (S4); pid +
+/// nanos + uuid make every call collision-proof even within one process.
+fn tmp_name_for(path: &Path) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "piiscan".into());
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let uuid = uuid::Uuid::new_v4().to_string();
+    let tag = &uuid[..8];
+    path.with_file_name(format!(
+        "{stem}.{id}.{nanos}.{tag}.tmp",
+        id = std::process::id()
+    ))
+}
+
 /// Atomic JSON write helper used by all stores.
+/// The temp file is unique per call and opened with `create_new(true)`; on
+/// unix it is 0o600 so credentials/settings are never world-readable between
+/// write and rename (R3).
 pub fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<()> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        create_dir_private(parent)?;
     }
-    let tmp = path.with_extension("tmp");
     let text = serde_json::to_string_pretty(value)?;
-    std::fs::write(&tmp, text)?;
+    let tmp = tmp_name_for(path);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&tmp)?;
+    file.write_all(text.as_bytes())?;
+    file.flush()?;
+    drop(file);
     std::fs::rename(&tmp, path)?;
     Ok(())
 }
@@ -138,4 +196,75 @@ pub fn read_json_file<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> 
     std::fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tmp_name_is_unique_per_call() {
+        let p = Path::new("/nonexistent/dir/settings.json");
+        let a = tmp_name_for(p);
+        let b = tmp_name_for(p);
+        assert_ne!(a, b, "temp names must never repeat");
+        let name = a.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("settings."));
+        assert!(name.ends_with(".tmp"));
+    }
+
+    #[test]
+    fn atomic_write_produces_valid_final_file_without_tmp_leftovers() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let p = dir.path().join("settings.json");
+        let value = serde_json::json!({"language": "ko", "scan_batch_size": 100});
+        write_json_atomic(&p, &value).expect("atomic write");
+        let back: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&p).expect("read")).expect("json");
+        assert_eq!(back["language"], "ko");
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("readdir")
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "tmp leftovers: {leftovers:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_file_is_owner_only() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let p = dir.path().join("connections.json");
+        write_json_atomic(&p, &serde_json::json!({"connections": []})).expect("write");
+        assert_eq!(
+            std::fs::metadata(&p).expect("metadata").mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_dirs_are_owner_only() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let paths = AppPaths {
+            data_dir: dir.path().join("data"),
+        };
+        paths.ensure_dirs().expect("ensure_dirs");
+        assert_eq!(
+            std::fs::metadata(paths.models_dir())
+                .expect("metadata")
+                .mode()
+                & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::metadata(paths.runs_dir())
+                .expect("metadata")
+                .mode()
+                & 0o777,
+            0o700
+        );
+    }
 }

@@ -4,6 +4,7 @@
 //! reports, and logs carry masked previews and salted fingerprints only.
 use crate::rules::types::PiiType;
 use sha2::{Digest, Sha256};
+use std::sync::OnceLock;
 
 /// Salted fingerprint (first 12 hex chars of SHA-256) for grouping equal
 /// values across cells without storing the value. Salt is per-process, so
@@ -107,4 +108,67 @@ pub fn truncate_chars(s: &str, max_chars: usize) -> (String, bool) {
     (out, true)
 }
 
-use std::sync::OnceLock;
+/// Max characters of a DB column comment kept in scan results (Function B).
+/// Comments are rendered verbatim in the UI, so they must be sanitized first.
+pub const MAX_COMMENT_CHARS: usize = 200;
+
+/// Sanitize a DB column comment before it reaches results/reports: redact
+/// anything that looks like a phone/email/long digit run, then truncate.
+/// DB comments are free text and may embed real PII (e.g. a sample email or
+/// phone written by the schema author).
+pub fn sanitize_comment(comment: &str, max_chars: usize) -> String {
+    let redacted = redact_for_log(comment);
+    let (truncated, _) = truncate_chars(&redacted, max_chars);
+    truncated
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fingerprint_is_12_lowercase_hex_chars() {
+        let fp = fingerprint("950101-1234567");
+        assert_eq!(fp.len(), 12, "fingerprint must be 12 hex chars: {fp}");
+        assert!(fp.chars().all(|c| c.is_ascii_hexdigit()), "not hex: {fp}");
+        // Same value → same fingerprint (grouping); different → different.
+        assert_eq!(fp, fingerprint("950101-1234567"));
+        assert_ne!(fp, fingerprint("950101-1234568"));
+        // Raw value must not appear in the fingerprint.
+        assert!(!fp.contains("950101"));
+    }
+
+    #[test]
+    fn sanitize_comment_redacts_pii_and_truncates() {
+        let raw = "sample contact: alice@example.com or 010-1234-5678, rrn 950101-1234567";
+        let out = sanitize_comment(raw, MAX_COMMENT_CHARS);
+        assert!(!out.contains("alice@example.com"), "email leaked: {out}");
+        assert!(out.contains("[EMAIL]"));
+        assert!(!out.contains("010-1234-5678"), "phone leaked: {out}");
+        assert!(!out.contains("950101-1234567"), "long number leaked: {out}");
+        assert!(out.contains("[PHONE]") || out.contains("[NUM]"));
+
+        // Length cap is enforced (char-boundary safe).
+        let long = "가".repeat(500);
+        let out2 = sanitize_comment(&long, MAX_COMMENT_CHARS);
+        assert_eq!(out2.chars().count(), MAX_COMMENT_CHARS);
+
+        // Short, clean comments pass through unchanged.
+        assert_eq!(
+            sanitize_comment("user email column", 200),
+            "user email column"
+        );
+    }
+
+    #[test]
+    fn mask_value_never_returns_raw() {
+        let raw = "950101-1234567";
+        let masked = mask_value(raw, PiiType::Srn);
+        assert!(!masked.contains(raw));
+        assert!(masked.contains('*'));
+        let email = "gomin@example.com";
+        let m = mask_value(email, PiiType::EmailAddress);
+        assert!(!m.contains("gomin@"));
+        assert!(m.ends_with("@example.com"));
+    }
+}

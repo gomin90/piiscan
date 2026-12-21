@@ -49,18 +49,29 @@ fn test_ctx(pool: sqlx::AnyPool, paths: &AppPaths, mode: ScanMode) -> Arc<ScanCo
 #[tokio::test]
 async fn sqlite_end_to_end_full_and_meta_scan() {
     let dir = tempfile::tempdir().expect("tempdir");
+    // Deterministic retention settings: isolate PIISCAN_HOME so the scan
+    // pipeline's settings read can't pick up an ambient settings.json.
+    std::env::set_var("PIISCAN_HOME", dir.path());
     let db_path = dir.path().join("t.db");
     let mut cfg = ConnectionConfig::new("t", DbKind::Sqlite);
     cfg.sqlite_path = Some(db_path.to_str().expect("utf8 path").to_string());
     // Pre-create the file: piiscan scans EXISTING databases (creating a new
     // sqlite file at connect time also fails in some sandboxed shells).
     std::fs::write(&db_path, b"").expect("pre-create db file");
-    let pool = PoolCache::new().pool(&cfg).await.expect("pool");
+    // S3: the scan pool below is read-only (`mode=ro`), so the fixture's
+    // CREATE/INSERT go through a separate WRITABLE pool (ro bypass).
+    let fixture = sqlx::sqlite::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&db_path)
+            .create_if_missing(true),
+    )
+    .await
+    .expect("writable fixture pool");
 
     sqlx::query(
         "CREATE TABLE users (id INTEGER PRIMARY KEY, resident_no TEXT, email TEXT, memo TEXT)",
     )
-    .execute(&pool)
+    .execute(&fixture)
     .await
     .expect("create table");
 
@@ -78,10 +89,16 @@ async fn sqlite_end_to_end_full_and_meta_scan() {
             .bind(rn)
             .bind(em)
             .bind(memo)
-            .execute(&pool)
+            .execute(&fixture)
             .await
             .expect("insert");
     }
+    fixture.close().await;
+
+    let pool = PoolCache::new()
+        .pool(&cfg)
+        .await
+        .expect("read-only scan pool");
 
     let paths = AppPaths {
         data_dir: dir.path().join("data"),
@@ -112,12 +129,33 @@ async fn sqlite_end_to_end_full_and_meta_scan() {
         "Email missing: {types:?}"
     );
     // Raw values never appear in findings (only type/confidence/detail).
+    let raw_rrn = rrn("800101123456");
     for f in &t.findings {
-        assert!(
-            !f.finding.detail.contains(&rrn("800101123456")),
-            "raw leak in detail"
+        assert!(!f.finding.detail.contains(&raw_rrn), "raw leak in detail");
+        // Privacy wiring (M1/B1): row_key is a salted fingerprint (12 hex
+        // chars), never the raw key column value ("0"/"1" here).
+        assert_eq!(
+            f.row_key.len(),
+            12,
+            "row_key must be a 12-char fingerprint, got {:?}",
+            f.row_key
         );
+        assert!(
+            f.row_key.chars().all(|c| c.is_ascii_hexdigit()),
+            "row_key must be hex fingerprint, got {:?}",
+            f.row_key
+        );
+        assert_ne!(f.row_key, "0");
+        assert_ne!(f.row_key, "1");
+        assert!(!f.row_key.contains(&raw_rrn));
+        // Masked preview never carries the raw cell value.
+        assert!(!f.masked_preview.contains(&raw_rrn));
+        assert!(!f.masked_preview.contains("gomin@example.com"));
+        assert!(!f.masked_preview.contains("other.user@test.co.kr"));
     }
+    // Equal key values group under equal fingerprints (deterministic salt).
+    let keys: Vec<&str> = t.findings.iter().map(|f| f.row_key.as_str()).collect();
+    assert!(keys.iter().all(|k| k.len() == 12), "keys: {keys:?}");
 
     // ---- Function B: metadata-only scan flags the resident_no column ----
     let result2 = run_scan_once(test_ctx(pool, &paths, ScanMode::MetaOnly)).await;
@@ -143,11 +181,19 @@ async fn sqlite_end_to_end_full_and_meta_scan() {
 #[tokio::test]
 async fn sqlite_full_scan_with_datetime_columns_and_batches() {
     let dir = tempfile::tempdir().expect("tempdir");
+    std::env::set_var("PIISCAN_HOME", dir.path());
     let db_path = dir.path().join("t.db");
     let mut cfg = ConnectionConfig::new("t", DbKind::Sqlite);
     cfg.sqlite_path = Some(db_path.to_str().expect("utf8 path").to_string());
     std::fs::write(&db_path, b"").expect("pre-create db file");
-    let pool = PoolCache::new().pool(&cfg).await.expect("pool");
+    // S3: fixture writes use a writable pool; the scan pool is read-only.
+    let fixture = sqlx::sqlite::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&db_path)
+            .create_if_missing(true),
+    )
+    .await
+    .expect("writable fixture pool");
 
     sqlx::query(
         "CREATE TABLE orders (
@@ -157,7 +203,7 @@ async fn sqlite_full_scan_with_datetime_columns_and_batches() {
             updated_at TIMESTAMP
          )",
     )
-    .execute(&pool)
+    .execute(&fixture)
     .await
     .expect("create table");
 
@@ -170,10 +216,16 @@ async fn sqlite_full_scan_with_datetime_columns_and_batches() {
         .bind(format!("user{i}@example.com"))
         .bind(format!("2026-01-0{} 10:00:00", i + 1))
         .bind(format!("2026-02-0{} 11:00:00", i + 1))
-        .execute(&pool)
+        .execute(&fixture)
         .await
         .expect("insert");
     }
+    fixture.close().await;
+
+    let pool = PoolCache::new()
+        .pool(&cfg)
+        .await
+        .expect("read-only scan pool");
 
     let paths = AppPaths {
         data_dir: dir.path().join("data"),

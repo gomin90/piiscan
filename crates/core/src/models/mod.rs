@@ -4,7 +4,7 @@
 pub mod catalog;
 pub mod hub;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{bail, Context as _, Result};
@@ -42,6 +42,55 @@ pub struct ModelManifest {
 
 struct ManifestState {
     manifest: ModelManifest,
+}
+
+/// Manifest keys become directory names under `models/` (B4). Reject
+/// separators, control characters, and dot-segments — the same key feeds
+/// `remove_dir_all`, so this guard blocks the deletion sink too.
+fn validate_key(key: &str) -> Result<()> {
+    if key.is_empty() || key == "." || key == ".." {
+        bail!("invalid model key: {key:?}");
+    }
+    if key.chars().any(|c| c == '/' || c == '\\' || c.is_control()) {
+        bail!("invalid model key (separator/control character): {key:?}");
+    }
+    Ok(())
+}
+
+/// Repo-relative download paths (B4): reject `..` segments, absolute paths
+/// (RootDir/Prefix), and backslashes. Internal `/` is legal
+/// (`snapshots/<rev>/file.bin`) and passes.
+fn validate_repo_rel(rel: &str) -> Result<()> {
+    if rel.is_empty() {
+        bail!("empty repo-relative path");
+    }
+    if rel.contains('\\') {
+        bail!("invalid repo-relative path (backslash): {rel:?}");
+    }
+    let p = Path::new(rel);
+    if p.is_absolute() {
+        bail!("invalid repo-relative path (absolute): {rel:?}");
+    }
+    if p.components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        bail!("invalid repo-relative path (parent traversal): {rel:?}");
+    }
+    Ok(())
+}
+
+/// Resolve `<models_dir>/<key>/<rel>` and verify the result stays under the
+/// models directory. The check is lexicographic (canonicalize is unavailable
+/// for paths that do not exist yet); the segment validation above already
+/// makes escape impossible — this is defense in depth.
+fn resolve_model_path(models_dir: &Path, key: &str, rel: &str) -> Result<PathBuf> {
+    validate_key(key)?;
+    validate_repo_rel(rel)?;
+    let dest = models_dir.join(key).join(rel);
+    if !dest.starts_with(models_dir) {
+        bail!("resolved path escapes the models directory: {rel:?}");
+    }
+    Ok(dest)
 }
 
 pub struct ModelManager {
@@ -89,16 +138,21 @@ impl ModelManager {
             .cloned()
     }
 
-    pub fn model_dir(&self, key: &str) -> PathBuf {
-        self.paths.models_dir().join(key)
+    pub fn model_dir(&self, key: &str) -> Result<PathBuf> {
+        validate_key(key)?;
+        let dir = self.paths.models_dir().join(key);
+        if !dir.starts_with(self.paths.models_dir()) {
+            bail!("model key escapes the models directory: {key:?}");
+        }
+        Ok(dir)
     }
 
-    pub fn primary_path(&self, m: &InstalledModel) -> PathBuf {
-        self.model_dir(&m.key).join(&m.file)
+    pub fn primary_path(&self, m: &InstalledModel) -> Result<PathBuf> {
+        resolve_model_path(&self.paths.models_dir(), &m.key, &m.file)
     }
 
-    pub fn file_path(&self, m: &InstalledModel, repo_rel: &str) -> PathBuf {
-        self.model_dir(&m.key).join(repo_rel)
+    pub fn file_path(&self, m: &InstalledModel, repo_rel: &str) -> Result<PathBuf> {
+        resolve_model_path(&self.paths.models_dir(), &m.key, repo_rel)
     }
 
     fn save(&self) -> Result<()> {
@@ -143,6 +197,7 @@ impl ModelManager {
             bail!("no files selected");
         }
         let key = repo.replace('/', "__").to_lowercase();
+        validate_key(&key)?;
         let refs: Vec<&str> = files.iter().map(|s| s.as_str()).collect();
         self.download(&key, repo, &refs, display_name, kind, "hf", on_progress)
             .await
@@ -158,14 +213,14 @@ impl ModelManager {
         source: &str,
         on_progress: &(dyn Fn(DownloadProgress) + Send + Sync),
     ) -> Result<InstalledModel> {
-        let dir = self.model_dir(key);
-        std::fs::create_dir_all(&dir)
+        let dir = self.model_dir(key)?;
+        crate::config::create_dir_private(&dir)
             .with_context(|| format!("failed to create {}", dir.display()))?;
         let mut total = 0u64;
         let mut primary_sha: Option<String> = None;
         let first = files.first().copied();
         for f in files {
-            let dest = dir.join(f);
+            let dest = resolve_model_path(&self.paths.models_dir(), key, f)?;
             let (bytes, sha) = self.hub.download_file(repo, f, &dest, on_progress).await?;
             total += bytes;
             if Some(*f) == first {
@@ -202,7 +257,8 @@ impl ModelManager {
             guard.manifest.installed.len() != before
         };
         if removed {
-            let _ = std::fs::remove_dir_all(self.model_dir(key));
+            let dir = self.model_dir(key)?;
+            let _ = std::fs::remove_dir_all(dir);
             self.save()?;
         }
         Ok(removed)
@@ -210,7 +266,10 @@ impl ModelManager {
 
     /// Verify presence + SHA-256 (when known) of the primary file.
     pub fn verify(&self, m: &InstalledModel) -> bool {
-        let p = self.primary_path(m);
+        let p = match self.primary_path(m) {
+            Ok(p) => p,
+            Err(_) => return false,
+        };
         let data = match std::fs::read(&p) {
             Ok(d) => d,
             Err(_) => return false,
@@ -229,5 +288,47 @@ impl ModelManager {
     /// File list of an HF repo (for the download picker).
     pub async fn hf_files(&self, repo: &str) -> Result<Vec<HubFileInfo>> {
         self.hub.list_files(repo).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repo_rel_rejects_traversal_absolute_and_backslash() {
+        assert!(validate_repo_rel("../../.zshrc").is_err());
+        assert!(validate_repo_rel("/etc/passwd").is_err());
+        assert!(validate_repo_rel("a\\..\\b").is_err());
+        assert!(validate_repo_rel("..").is_err());
+        assert!(validate_repo_rel("").is_err());
+    }
+
+    #[test]
+    fn repo_rel_accepts_plain_and_nested_paths() {
+        assert!(validate_repo_rel("model.safetensors").is_ok());
+        assert!(validate_repo_rel("snapshots/abc/w.bin").is_ok());
+    }
+
+    #[test]
+    fn key_rejects_separators_control_chars_and_dot_segments() {
+        assert!(validate_key("owner__model").is_ok());
+        assert!(validate_key("a/b").is_err());
+        assert!(validate_key("a\\b").is_err());
+        assert!(validate_key(".").is_err());
+        assert!(validate_key("..").is_err());
+        assert!(validate_key("a\u{7}b").is_err());
+        assert!(validate_key("").is_err());
+    }
+
+    #[test]
+    fn resolve_model_path_stays_under_models_dir() {
+        let base = Path::new("/tmp/piiscan-models");
+        let ok = resolve_model_path(base, "owner__model", "snapshots/abc/w.bin")
+            .expect("legal nested path");
+        assert_eq!(ok, base.join("owner__model").join("snapshots/abc/w.bin"));
+        assert!(resolve_model_path(base, "owner__model", "../../.zshrc").is_err());
+        assert!(resolve_model_path(base, "owner__model", "/etc/passwd").is_err());
+        assert!(resolve_model_path(base, "../evil", "x.bin").is_err());
     }
 }

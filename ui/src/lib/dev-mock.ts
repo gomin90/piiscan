@@ -36,7 +36,6 @@ const DEFAULT_SETTINGS: Settings = {
   scan_max_rows: 0,
   scan_sample_rate: 1.0,
   keep_detail_hits: 20000,
-  keep_detail_samples: 50,
   ai_enabled: true,
   ai_review_mode: 'selective',
   ai_max_reviews_per_run: 5000,

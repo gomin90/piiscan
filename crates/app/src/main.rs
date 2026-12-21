@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 use piiscan_core::ai::{AiEngine, AiStatus};
 use piiscan_core::config::{AppPaths, Settings};
 use piiscan_core::db::metadata::{list_columns, list_schemas, list_tables, ColumnInfo, TableInfo};
-use piiscan_core::db::{test_connection, ConnectionConfig, ConnectionStore, PoolCache, TestResult};
+use piiscan_core::db::{
+    test_connection, ConnectionConfig, ConnectionStore, ConnectionSummary, PoolCache, TestResult,
+};
 use piiscan_core::models::catalog::CatalogModel;
 use piiscan_core::models::hub::HubModel;
 use piiscan_core::models::{InstalledModel, ModelManager};
@@ -86,8 +88,13 @@ fn load_store(state: &AppState) -> ConnectionStore {
 }
 
 #[tauri::command]
-fn connections_list(state: State<'_, AppState>) -> Result<Vec<ConnectionConfig>, String> {
-    Ok(load_store(&state).connections)
+fn connections_list(state: State<'_, AppState>) -> Result<Vec<ConnectionSummary>, String> {
+    // Redacted DTO: the password never crosses the IPC boundary (S2/S6).
+    Ok(load_store(&state)
+        .connections
+        .iter()
+        .map(|c| c.summary())
+        .collect())
 }
 
 #[tauri::command]

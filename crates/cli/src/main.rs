@@ -204,7 +204,9 @@ async fn conn_cmd(json: bool, paths: &AppPaths, cmd: ConnCmd) -> Result<()> {
             store.upsert(cfg.clone());
             store.save(&paths.connections_file())?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&cfg)?);
+                // Redacted DTO — the full config (password) must never be
+                // serialized across the CLI boundary (S2/S6).
+                println!("{}", serde_json::to_string_pretty(&cfg.summary())?);
             } else {
                 println!("saved connection {} [id={}]", cfg.masked_display(), cfg.id);
             }
@@ -213,7 +215,8 @@ async fn conn_cmd(json: bool, paths: &AppPaths, cmd: ConnCmd) -> Result<()> {
         ConnCmd::List => {
             let store = load_store(paths);
             if json {
-                println!("{}", serde_json::to_string_pretty(&store.connections)?);
+                let summaries: Vec<_> = store.connections.iter().map(|c| c.summary()).collect();
+                println!("{}", serde_json::to_string_pretty(&summaries)?);
             } else {
                 for c in &store.connections {
                     println!("{}  [{}]", c.id, c.masked_display());

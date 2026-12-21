@@ -43,15 +43,22 @@ pub struct ScanTableResult {
     pub meta_risks: Vec<MetaRisk>,
     pub error: Option<String>,
     pub duration_ms: u64,
+    /// True when findings were truncated by the retention cap
+    /// (`settings.keep_detail_hits`); the raw rows keep being counted.
+    pub findings_truncated: bool,
 }
 
 /// A rule/AI finding located at a concrete row+column.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocatedFinding {
     pub row_no: u64,
-    /// Key column value when a keyset key exists, else `r<row_no>`.
+    /// Salted fingerprint of the key column value (never the raw value),
+    /// else `r<row_no>` fingerprint. Groups equal rows without leaking keys.
     pub row_key: String,
     pub column: String,
+    /// Masked preview of the detected cell value (`privacy::mask_value`).
+    /// Never the raw value — safe for UI/reports.
+    pub masked_preview: String,
     pub finding: Finding,
 }
 
@@ -210,6 +217,10 @@ impl ScanHandle {
         let mut findings_total = 0usize;
         let mut ai_notes = Vec::new();
         let mut ai_review_applied = false;
+        // Retention cap from app settings (config.rs is read-only here, so the
+        // scan pipeline consumes it directly). 0 = unlimited.
+        let retention_hits =
+            crate::config::load_settings(&crate::config::AppPaths::resolve()).keep_detail_hits;
         let start = std::time::Instant::now();
         let started_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let run_id = handle.progress().run_id.clone();
@@ -223,7 +234,7 @@ impl ScanHandle {
                 p.current_table = Some(format!("{}.{}", t.schema, t.name));
                 p.message = format!("({}/{}) {}.{} 스캔 중", i + 1, total, t.schema, t.name);
             }
-            let table_result = match opts.mode {
+            let mut table_result = match opts.mode {
                 ScanMode::MetaOnly => table_scan::scan_meta_only(&ctx, t).await,
                 ScanMode::Full => {
                     let r = table_scan::scan_full(&ctx, t, &handle).await;
@@ -249,6 +260,19 @@ impl ScanHandle {
                     }
                 }
             };
+            // Retention cap (settings.keep_detail_hits): bound findings kept
+            // per run. Excess is truncated and surfaced via the display field.
+            if retention_hits > 0 && findings_total + table_result.findings.len() > retention_hits {
+                let keep = retention_hits.saturating_sub(findings_total);
+                table_result.findings.truncate(keep);
+                table_result.findings_truncated = true;
+                let note =
+                    format!("keep_detail_hits cap ({retention_hits}) reached; findings truncated");
+                table_result.error = Some(match table_result.error {
+                    Some(e) => format!("{e}; {note}"),
+                    None => note,
+                });
+            }
             rows_total += table_result.rows_scanned;
             findings_total += table_result.findings.len() + table_result.meta_risks.len();
             {
@@ -297,7 +321,7 @@ impl ScanHandle {
     }
 }
 
-/// Deduplicate merged findings by (row, column, rule).
+/// Deduplicate merged findings by (row, column, rule/pii_type).
 fn merge_findings(
     mut base: Vec<LocatedFinding>,
     extra: Vec<LocatedFinding>,
@@ -305,6 +329,10 @@ fn merge_findings(
     base.extend(extra);
     base.sort_by(|a, b| {
         (a.row_no, &a.column, a.finding.pii_type).cmp(&(b.row_no, &b.column, b.finding.pii_type))
+    });
+    // Sorted adjacent duplicates share the (row, column, pii_type) key.
+    base.dedup_by(|a, b| {
+        a.row_no == b.row_no && a.column == b.column && a.finding.pii_type == b.finding.pii_type
     });
     base
 }
@@ -368,5 +396,55 @@ impl ScanHandle {
                 _ => tokio::time::sleep(interval).await,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rules::VerdictSource;
+
+    fn lf(row: u64, col: &str, pii: PiiType) -> LocatedFinding {
+        LocatedFinding {
+            row_no: row,
+            row_key: "abcdef012345".into(),
+            column: col.into(),
+            masked_preview: "9501**-1******".into(),
+            finding: Finding {
+                pii_type: pii,
+                confidence: 0.9,
+                source: VerdictSource::Rule,
+                detail: "checksum_ok".into(),
+                span: None,
+            },
+        }
+    }
+
+    #[test]
+    fn merge_findings_dedupes_same_row_column_rule() {
+        let base = vec![lf(1, "a", PiiType::Srn), lf(2, "b", PiiType::EmailAddress)];
+        // AI pass re-reports the same detection → must collapse to one.
+        let extra = vec![lf(1, "a", PiiType::Srn), lf(2, "b", PiiType::Srn)];
+        let merged = merge_findings(base, extra);
+        assert_eq!(merged.len(), 3);
+        // Sorted by (row_no, column, pii_type); Srn precedes EmailAddress
+        // in enum declaration order.
+        assert_eq!(merged[0].row_no, 1);
+        assert_eq!(merged[0].column, "a");
+        assert_eq!(merged[1].row_no, 2);
+        assert_eq!(merged[1].finding.pii_type, PiiType::Srn);
+        assert_eq!(merged[2].finding.pii_type, PiiType::EmailAddress);
+    }
+
+    #[test]
+    fn merge_findings_keeps_distinct_rules_on_same_cell() {
+        let base = vec![lf(1, "a", PiiType::Srn)];
+        let extra = vec![lf(1, "a", PiiType::DateOfBirth)];
+        let merged = merge_findings(base, extra);
+        assert_eq!(
+            merged.len(),
+            2,
+            "different pii_type on one cell must survive"
+        );
     }
 }

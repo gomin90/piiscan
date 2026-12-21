@@ -37,6 +37,6 @@
       "icons/icon.ico"
     ],
     "shortDescription": "PII scanner for databases",
-    "longDescription": "Rule-engine + optional local AI second-pass PII scanner for PostgreSQL/MySQL/SQLite. Masked results and fingerprints only; all inference stays local."
+    "longDescription": "Rule-engine + optional local AI second-pass PII scanner for PostgreSQL/MySQL/SQLite. Raw values never leave the engine — results carry masked previews and salted fingerprints only; all inference stays local."
   }
 }

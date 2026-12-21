@@ -4,6 +4,7 @@ use tracing::warn;
 
 use crate::db::metadata::{list_columns, list_schemas, list_tables, TableInfo};
 use crate::db::stream::{ScanSource, TableReader};
+use crate::privacy::{fingerprint, mask_value};
 use crate::rules::{CellContext, MIN_CONFIDENCE};
 
 use super::{LocatedFinding, ScanContext, ScanHandle, ScanTableResult};
@@ -81,6 +82,7 @@ pub async fn scan_meta_only(ctx: &ScanContext, table: &TableInfo) -> ScanTableRe
                 meta_risks: Vec::new(),
                 error: Some(e.to_string()),
                 duration_ms: t0.elapsed().as_millis() as u64,
+                findings_truncated: false,
             };
         }
     };
@@ -93,6 +95,7 @@ pub async fn scan_meta_only(ctx: &ScanContext, table: &TableInfo) -> ScanTableRe
         meta_risks,
         error: None,
         duration_ms: t0.elapsed().as_millis() as u64,
+        findings_truncated: false,
     }
 }
 /// Full scan of one table: stream batches, run the rule engine per cell.
@@ -111,6 +114,7 @@ pub async fn scan_full(
         meta_risks: Vec::new(),
         error,
         duration_ms: t0.elapsed().as_millis() as u64,
+        findings_truncated: false,
     };
 
     let cols = match list_columns(ctx.kind, &ctx.pool, &table.schema, &table.name).await {
@@ -189,8 +193,11 @@ pub async fn scan_full(
                     }
                     findings.push(LocatedFinding {
                         row_no: row.row_no,
-                        row_key: row.row_key.clone(),
+                        // Privacy: the key column value is fingerprinted, never
+                        // stored/transmitted raw (same value → same fingerprint).
+                        row_key: fingerprint(&row.row_key),
                         column: col.name.clone(),
+                        masked_preview: mask_value(value, f.pii_type),
                         finding: f,
                     });
                 }
@@ -212,6 +219,7 @@ pub async fn scan_full(
         meta_risks: Vec::new(),
         error: None,
         duration_ms: t0.elapsed().as_millis() as u64,
+        findings_truncated: false,
     };
     if capped {
         result.error = Some(format!(

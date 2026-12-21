@@ -151,7 +151,9 @@ impl ConnectionConfig {
                 if !Path::new(p).is_absolute() {
                     bail!("SQLite path must be absolute (got {p:?})");
                 }
-                Ok(format!("sqlite://{}", p))
+                // S3: piiscan only ever SCANs existing SQLite files — open
+                // read-only so a scan can never create or mutate the database.
+                Ok(format!("sqlite://{}?mode=ro", p))
             }
             kind => {
                 let host = self
@@ -207,8 +209,40 @@ impl ConnectionConfig {
         }
     }
 }
-/// Percent-encode everything outside the RFC 3986 unreserved set.
-fn url_encode(s: &str) -> String {
+
+/// Password-free projection of [`ConnectionConfig`] for IPC/CLI output
+/// (S2/S6). The full config — password included — is used only internally
+/// and for `connections.json` persistence; it must never cross a process
+/// boundary in serialized form.
+#[derive(Debug, Clone, Serialize)]
+pub struct ConnectionSummary {
+    pub id: String,
+    pub name: String,
+    pub kind: DbKind,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub username: Option<String>,
+    pub database: Option<String>,
+    /// Not a secret; the GUI needs it to round-trip SQLite connections.
+    pub sqlite_path: Option<String>,
+}
+
+impl ConnectionConfig {
+    pub fn summary(&self) -> ConnectionSummary {
+        ConnectionSummary {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            kind: self.kind,
+            host: self.host.clone(),
+            port: self.port,
+            username: self.username.clone(),
+            database: self.database.clone(),
+            sqlite_path: self.sqlite_path.clone(),
+        }
+    }
+}
+/// `pub(crate)`: the HF hub client reuses this for repo/path URL segments (B4).
+pub(crate) fn url_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {
@@ -339,5 +373,87 @@ impl ConnectionStore {
         let before = self.connections.len();
         self.connections.retain(|c| c.id != id);
         self.connections.len() != before
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summary_serialization_omits_password() {
+        let mut cfg = ConnectionConfig::new("demo", DbKind::Postgres);
+        cfg.host = Some("db.internal".into());
+        cfg.port = Some(5432);
+        cfg.username = Some("scanner".into());
+        cfg.password = Some("s3cr3t".into());
+        cfg.database = Some("app".into());
+        let json = serde_json::to_string(&cfg.summary()).expect("serialize summary");
+        assert!(!json.contains("password"), "password key leaked: {json}");
+        assert!(!json.contains("s3cr3t"), "password value leaked: {json}");
+        assert!(json.contains("\"name\":\"demo\""));
+        assert!(json.contains("\"host\":\"db.internal\""));
+        assert!(json.contains("\"username\":\"scanner\""));
+        assert!(json.contains("\"database\":\"app\""));
+        assert!(json.contains("\"port\":5432"));
+    }
+
+    #[test]
+    fn full_config_serialization_keeps_password_for_persistence() {
+        let mut cfg = ConnectionConfig::new("demo", DbKind::Postgres);
+        cfg.password = Some("s3cr3t".into());
+        let json = serde_json::to_string(&cfg).expect("serialize config");
+        assert!(
+            json.contains("\"password\":\"s3cr3t\""),
+            "connections.json persistence regression: {json}"
+        );
+    }
+
+    #[tokio::test]
+    async fn sqlite_ro_connect_succeeds_on_existing_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("ro.db");
+        // Fixture via a WRITABLE pool (bypasses the mode=ro scan URL).
+        let writable = sqlx::sqlite::SqlitePool::connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&db)
+                .create_if_missing(true),
+        )
+        .await
+        .expect("writable fixture pool");
+        sqlx::query("CREATE TABLE t (x TEXT)")
+            .execute(&writable)
+            .await
+            .expect("create");
+        sqlx::query("INSERT INTO t (x) VALUES ('hello')")
+            .execute(&writable)
+            .await
+            .expect("insert");
+        writable.close().await;
+
+        let mut cfg = ConnectionConfig::new("ro", DbKind::Sqlite);
+        cfg.sqlite_path = Some(db.to_str().expect("utf8").to_string());
+        let url = cfg.to_url().expect("url");
+        assert!(
+            url.ends_with("?mode=ro"),
+            "sqlite URL must be read-only: {url}"
+        );
+        let r = test_connection(&cfg).await;
+        assert!(r.ok, "read-only connect failed: {:?}", r.error);
+        assert!(r.server_version.is_some());
+    }
+
+    #[tokio::test]
+    async fn sqlite_ro_missing_file_errors_without_creating_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("nope.db");
+        let mut cfg = ConnectionConfig::new("missing", DbKind::Sqlite);
+        cfg.sqlite_path = Some(missing.to_str().expect("utf8").to_string());
+        let r = PoolCache::new().pool(&cfg).await;
+        assert!(r.is_err(), "read-only connect must fail on a missing db");
+        assert!(
+            !missing.exists(),
+            "read-only connect must not create the file"
+        );
     }
 }

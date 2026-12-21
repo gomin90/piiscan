@@ -68,14 +68,12 @@ function num(v: string): number {
         <input class="input" type="number" min="0" value={draft.keep_detail_hits}
           oninput={(e) => set('keep_detail_hits', num(e.currentTarget.value))} />
       </label>
-      <label class="field">{t(store.lang, 'keep_detail_samples')}
-        <input class="input" type="number" min="0" value={draft.keep_detail_samples}
-          oninput={(e) => set('keep_detail_samples', num(e.currentTarget.value))} />
-      </label>
     </div>
 
     <div class="section-title">{t(store.lang, 'ai_options')}</div>
     <div class="card" style="max-width:640px">
+      <p style="color:var(--text-dim);margin:0 0 8px">{t(store.lang, 'ai_not_supported')}</p>
+      <fieldset disabled style="border:none;margin:0;padding:0;min-inline-size:auto">
       <label class="inline">
         <input type="checkbox" checked={draft.ai_enabled} onchange={(e) => set('ai_enabled', e.currentTarget.checked)} /> {t(store.lang, 'enabled')}
       </label>
@@ -100,6 +98,7 @@ function num(v: string): number {
       <label class="field">{t(store.lang, 'active_ner')}
         <input class="input" value={draft.active_ner_model ?? ''} oninput={(e) => set('active_ner_model', e.currentTarget.value)} />
       </label>
+      </fieldset>
     </div>
 
     <div class="row mt">

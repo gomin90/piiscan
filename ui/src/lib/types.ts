@@ -100,7 +100,6 @@ export interface Settings {
   scan_max_rows: number;
   scan_sample_rate: number;
   keep_detail_hits: number;
-  keep_detail_samples: number;
   ai_enabled: boolean;
   ai_review_mode: 'selective' | 'all' | 'none';
   ai_max_reviews_per_run: number;
@@ -165,8 +164,11 @@ export interface Finding {
 
 export interface LocatedFinding {
   row_no: number;
+  /** Salted fingerprint of the key column value — never the raw value. */
   row_key: string;
   column: string;
+  /** Masked preview of the detected cell value (privacy::mask_value). */
+  masked_preview?: string;
   finding: Finding;
 }
 
@@ -206,6 +208,8 @@ export interface ScanTableResult {
   meta_risks: MetaRisk[];
   error: string | null;
   duration_ms: number;
+  /** True when findings were truncated by the keep_detail_hits retention cap. */
+  findings_truncated?: boolean;
 }
 
 export interface ScanResult {

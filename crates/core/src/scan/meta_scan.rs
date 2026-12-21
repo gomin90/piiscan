@@ -38,7 +38,11 @@ pub async fn analyze_table(
                     table: table.name.clone(),
                     column: c.name.clone(),
                     data_type: c.data_type.clone(),
-                    comment: c.comment.clone(),
+                    // Privacy: DB comments are free text that may embed real
+                    // PII and are rendered verbatim in the UI — redact + cap.
+                    comment: c.comment.as_ref().map(|cm| {
+                        crate::privacy::sanitize_comment(cm, crate::privacy::MAX_COMMENT_CHARS)
+                    }),
                     pii_type: pii,
                     reason,
                     // Metadata hints are intentionally conservative.

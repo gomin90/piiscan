@@ -34,7 +34,7 @@
 
 ### 프라이버시 원칙
 
-1. 원본 값은 프로세스 밖으로 나가지 않는다 — 결과에는 마스킹된 값과 해시 fingerprint만 남는다.
+1. 원본 값은 프로세스 밖으로 나가지 않는다 — 결과에는 셀별 마스킹 프리뷰(`mask_value`)와 솔트 fingerprint만 남는다. row key는 원값 대신 fingerprint로 저장/전송되고, DB 코멘트는 redaction + 길이 제한 후 표시된다.
 2. AI 판정에 보내는 것도 마스킹된 값뿐이다.
 3. 모델 다운로드 후 모든 추론은 로컬에서 수행된다(에어갭 가능, `PIISCAN_HOME` 포터블 모드 지원).
 4. 커넥션 비밀번호는 로컬에만 저장하며 마스킹해서 표시한다.
@@ -89,7 +89,7 @@
 
 CLI(`crates/cli`)는 같은 core 파이프라인을 자동으로 호출하는 보조 인터페이스다.
 
-*A Tauri 2 Svelte frontend talks to the core scan pipeline (streaming reader / metadata scan → rule engine → optional AI second pass) over Tauri IPC; results are stored as masked JSON under the OS data dir.*
+*A Tauri 2 Svelte frontend talks to the core scan pipeline (streaming reader / metadata scan → rule engine → optional AI second pass) over Tauri IPC; results carry masked previews and salted fingerprints only — row keys are fingerprinted, column comments are redacted and truncated — and raw values never leave the scan engine.*
 
 ---
 

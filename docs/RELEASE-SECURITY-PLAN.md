@@ -107,6 +107,7 @@ Splash GOOD: SQL 인젝션 방어(dialect quoting+bind param), URL percent 인�
 ## 4. 실행 순서 (정식 릴리즈 게이트)
 
 - **Phase 0 (즉시, 차기 패스)**: B4 traversal guard + B5 SHA256SUMS/attestations/액션 핀 + R3 파일 권한 + **S2 CLI password 제거 + S3 SQLite ro + S4 tmp unique화** (전부 저비용). 디자인 불요, 반나절 규모.
+  - **진행 (2026-12-21, 병렬 개발)**: ✅ B5 ①SHA256SUMS job + ④액션 SHA 핀 (release.yml; ②attestation은 tauri-action이 release 직접 업로드라 불가 — 주석+Phase 3 이연 문서화) · ✅ AI UI v1.0 게이트(ScanView ai_review 체크박스·SettingsView AI 카드 fieldset disabled·ModelsView 지정 버튼 disabled, i18n `ai_not_supported`). 🔶 B4/S2/S3/S4/R3 → strata-A 워커 · 🔶 Phase 1 항목(B1/comment/R1/S1) → strata-B 워커 (진행 결과 §7에 기록).
 - **Phase 1 (M1)**: B1 privacy 배선(row_key/sample mask+fingerprint, merge dedupe, **MetaRisk.comment 마스킹**) + R1 + **S1 README/longDescription truth화**. → 프라이버시 주장 truth화.
 - **Phase 2 (M5)**: B2 keychain + B3 CSP/withGlobalTauri off(global 미사용 확인済み, 즉시 가능) + R2 pin.
 - **Phase 3 (서명 결정)**: B5 서명 부분 — Developer ID+공증 / Windows 서명 비용 vs "미서명+검증 절차 문서화". **사용자 결정 게이트**.
@@ -125,3 +126,14 @@ Splash GOOD: SQL 인젝션 방어(dialect quoting+bind param), URL percent 인�
 - 목업 유출 가드(`check:no-mock` — 빌드 자동 실패), dev-mock은 DEV+무-Tauri 게이트 뒤 dynamic import.
 - CI(fmt/clippy/test/build) + 태그 릴리즈 워크플로 성공 이력(v0.8.0/0.8.1).
 - SQL 식별자 quoting, URL 자격증명 인코딩, 원자적 쓰기, tracing 유출 0, 텔레메트리 0, Svelte 자동 이스케이프, Finding 원값 필드 부재.
+
+## 7. 병렬 개발 로그 (2026-12-21, strata 워커 2 + 코디네이터)
+
+| 워커 | 범위 | 상태 |
+|---|---|---|
+| 코디네이터 | release.yml SHA 핀+SHA256SUMS job, AI UI v1.0 게이트(3뷰), i18n | ✅ 완료(svelte-check 0 err, build+mock 가드 통과) |
+| strata-A | B4 traversal 가드, S2/S6 password 제거(redacted DTO), S3 SQLite ro, S4 tmp unique, R3 0600/0700 + 테스트 | 🔶 진행 |
+| strata-B | B1 privacy 배선(row_key fingerprint), comment 마스킹, R1 보존한도 배선, S1 README/longDescription truth화 + 테스트 | ✅ 완료 — `scan/table_scan.rs:196-200`(row_key→`fingerprint`, `masked_preview` 추가), `privacy.rs:112-122`(`sanitize_comment` 200자+redaction)·`meta_scan.rs:41-46`, `scan/mod.rs:220-275`(keep_detail_hits cap + `findings_truncated`), `keep_detail_samples` UI 제거(파이프라인에 샘플 개념 부재 — 이유 문서화), `scan/mod.rs:333-336`(dedupe), README:37,92·longDescription truth화. 테스트 34 passed(retention_cap.rs 신규, scan_sqlite fingerprint 단정, privacy 단위테스트) |
+| strata-A | B4 traversal 가드, S2/S6 password 제거(redacted DTO), S3 SQLite ro(옵션 a: to_url 전면+scan_sqlite 픽스처 writable 분리), S4 tmp unique(uuid), R3 0600/0700(모델 하위 포함) + hub.rs:88 인코딩·:116 .part unique + 테스트 | ✅ 완료 — `models/mod.rs:50,63,86,142-156,200,223`(validate_key/validate_repo_rel/resolve_model_path), `hub.rs:54-76`(encode_segments/model_info_url/resolve_url/unique_part_name), `connection.rs:156`(?mode=ro)·`:218,231`(ConnectionSummary), `cli/main.rs:209,218`, `app/main.rs:91-94`, `config.rs:69,154,180-186`. **49 passed/0 failed**(신규 15). deviations 승인: DTO 필드 `username`+`sqlite_path` 포함(GUI round-trip 보존), `retention_cap.rs` 픽스처 writable 분리(ro 호환 필수) |
+
+(완료 시 각 행에 file:line 결과와 cargo test 요약으로 갱신)

@@ -79,3 +79,9 @@
 - cargo: `$HOME/.cargo/bin/cargo` (PATH에 직접 넣어서 사용)
 - GUI 로컬 실행: `cd ui && npm run dev` (port 1420). **Tauri 없이 브라우저로 열면 dev-mock(`src/lib/dev-mock.ts`)이 자동 설치되어 모든 기능이 클릭 가능** (DEV 전용, 프로덕션 번들 제외). 수동 목업 주입은 불필요해짐
 - Splash 서브에이전트: `127.0.0.1:8000` (로컬), 다운 시 Strata 폴백
+## Phase 0+1 보안 개발 완료 (2026-12-21, strata 병렬)
+- strata-B(privacy): row_key→fingerprint+masked_preview(scan/table_scan.rs), sanitize_comment(privacy.rs), keep_detail_hits cap+truncated 배지, keep_detail_samples UI 제거, dedupe, README/longDescription truth화.
+- strata-A(hardening): validate_repo_rel/validate_key/resolve_model_path(models/mod.rs), hub URL 인코딩+unique .part, ConnectionSummary DTO(cli/app), sqlite ?mode=ro+픽스처 분리, tmp unique(uuid), 0600/0700.
+- 코디네이터: release.yml SHA 핀+SHA256SUMS job, AI UI v1.0 게이트(ScanView/SettingsView/ModelsView + i18n ai_not_supported).
+- 검증: cargo test 49 passed/0 failed, clippy warning만(기존 부채), svelte-check 0 errors, build+mock 가드 통과.
+- 미완료(플랜 §4): Phase 2(M5 keychain+CSP)·Phase 3(서명 결정) — 사용자 게이트.

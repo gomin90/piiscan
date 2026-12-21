@@ -4,7 +4,8 @@ pub mod metadata;
 pub mod stream;
 
 pub use connection::{
-    test_connection, ConnectionConfig, ConnectionStore, DbKind, PoolCache, TestResult,
+    test_connection, ConnectionConfig, ConnectionStore, ConnectionSummary, DbKind, PoolCache,
+    TestResult,
 };
 // sqlx 0.9 moved the `Any` pool alias to the crate root.
 pub use sqlx::any::AnyRow;

@@ -75,6 +75,9 @@ function fmtDur(ms: number): string {
           <strong class="mono">{tbl.schema}.{tbl.table}</strong>
           <Badge text="{tbl.rows_scanned} rows" tone="dim" />
           <Badge text="{tbl.findings.length} findings" tone={tbl.findings.length > 0 ? 'warn' : 'dim'} />
+          {#if tbl.findings_truncated}
+            <Badge text="truncated (retention cap)" tone="warn" />
+          {/if}
           {#if tbl.meta_risks.length > 0}
             <Badge text="{tbl.meta_risks.length} meta" tone="accent" />
           {/if}

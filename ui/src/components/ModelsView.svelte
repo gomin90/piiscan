@@ -210,10 +210,10 @@ const cards = $derived(catalog.map((m) => ({ m, dl: modelDownload(m) })));
             <td class="mono dim">{im.installed_at}</td>
             <td>
               <span class="row">
-                <button class="btn btn-sm" onclick={() => void setActive('judge', im.key)}>
+                <button class="btn btn-sm" disabled title={t(store.lang, 'ai_not_supported')} onclick={() => void setActive('judge', im.key)}>
                   {t(store.lang, 'set_as_judge')}
                 </button>
-                <button class="btn btn-sm" onclick={() => void setActive('ner', im.key)}>
+                <button class="btn btn-sm" disabled title={t(store.lang, 'ai_not_supported')} onclick={() => void setActive('ner', im.key)}>
                   {t(store.lang, 'set_as_ner')}
                 </button>
                 <button class="btn btn-sm btn-danger" onclick={() => void onRemove(im.key)}>
