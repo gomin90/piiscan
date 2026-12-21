@@ -9,7 +9,6 @@ import type {
   ScanOptions,
   ScanProgress,
   ScanResult,
-  ScanTarget,
   Settings,
   AiStatus,
 } from './types';
@@ -24,7 +23,7 @@ export interface Tab {
   title: string;
   // kind-specific payload:
   // columns: { connId: string; schema: string; table: string }
-  // result: ScanResult
+  // result: ScanResult | null
   payload?: unknown;
 }
 
@@ -36,15 +35,21 @@ export interface LogEntry {
   message: string;
 }
 
-export interface ScanTargetEntry extends ScanTarget {
-  columns?: string[];
-  pkSuggested?: string;
-}
-
 export interface StatusMessage {
   text: string;
   kind: LogLevel;
 }
+
+/** Canonical scan defaults (docs/spec-ui.md REVISED block). */
+export const DEFAULT_SCAN_OPTIONS: ScanOptions = {
+  mode: 'full',
+  tables: [],
+  batch_size: 5000,
+  max_rows: 0,
+  sample_rate: 1.0,
+  ai_review: false,
+  include_clean: false,
+};
 
 let tabSeq = 0;
 
@@ -69,8 +74,8 @@ class Store {
   settings = $state<Settings | null>(null);
   aiStatus = $state<AiStatus | null>(null);
 
-  // --- Scan state ---
-  scanTargets = $state<ScanTargetEntry[]>([]);
+  // --- Scan state: targets are "schema.table" strings checked in the tree ---
+  scanTargets = $state<string[]>([]);
   runId = $state<string | null>(null);
   progress = $state<ScanProgress | null>(null);
   scanResults = $state<ScanResult[]>([]);
@@ -79,7 +84,9 @@ class Store {
   downloads = $state<Record<string, DownloadProgress>>({});
 
   private pollTimer: ReturnType<typeof setInterval> | null = null;
-  private listenersReady = false;  // ---------- logging / status ----------
+  private listenersReady = false;
+
+  // ---------- logging / status ----------
   log(level: LogLevel, message: string): void {
     this.logs = [...this.logs, { ts: Date.now(), level, message }];
     if (this.logs.length > 1000) this.logs = this.logs.slice(-1000);
@@ -134,7 +141,9 @@ class Store {
 
   get activeTab(): Tab | null {
     return this.tabs.find((t) => t.id === this.activeTabId) ?? null;
-  }  // ---------- activity bar ----------
+  }
+
+  // ---------- activity bar ----------
   selectActivity(view: ActivityView): void {
     this.activity = view;
     if (view === 'scan') this.openTab({ id: 'tab-scan', kind: 'scan', title: this.tr('scan') });
@@ -160,9 +169,8 @@ class Store {
       results: { ko: '결과', en: 'Results' },
       save: { ko: '저장됨', en: 'Saved' },
       removed: { ko: '삭제됨', en: 'Removed' },
-      already: { ko: '에 이미 추가됨', en: 'already added' },
       no_conn: { ko: '커넥션을 먼저 선택하세요.', en: 'Select a connection first.' },
-      no_targets: { ko: '스캔 대상이 없습니다.', en: 'No scan targets.' },
+      all_tables: { ko: '전체 테이블', en: 'all tables' },
     };
     return map[key]?.[this.lang] ?? key;
   }  // ---------- connections ----------
@@ -214,71 +222,67 @@ class Store {
       this.error(e, 'connections_remove');
       return false;
     }
-  }  // ---------- scan targets ----------
-  addTarget(schema: string, table: string, columns?: string[], pkSuggested?: string): void {
-    if (this.scanTargets.some((t) => t.schema === schema && t.table === table)) {
-      this.setStatus(`${schema}.${table} ${this.tr('already')}`, 'warn');
-      return;
+  }
+
+  // ---------- scan targets ("schema.table" strings) ----------
+  toggleScanTarget(fullName: string): void {
+    if (this.scanTargets.includes(fullName)) {
+      this.scanTargets = this.scanTargets.filter((t) => t !== fullName);
+    } else {
+      this.scanTargets = [...this.scanTargets, fullName];
     }
-    this.scanTargets = [
-      ...this.scanTargets,
-      { schema, table, key_column: pkSuggested, columns, pkSuggested },
-    ];
-    this.info(`+ ${schema}.${table}`);
   }
 
-  removeTarget(schema: string, table: string): void {
-    this.scanTargets = this.scanTargets.filter((t) => !(t.schema === schema && t.table === table));
+  removeScanTarget(fullName: string): void {
+    this.scanTargets = this.scanTargets.filter((t) => t !== fullName);
   }
 
-  setTargetKeyColumn(schema: string, table: string, keyColumn: string): void {
-    this.scanTargets = this.scanTargets.map((t) =>
-      t.schema === schema && t.table === table ? { ...t, key_column: keyColumn || undefined } : t,
-    );
+  clearScanTargets(): void {
+    this.scanTargets = [];
   }
 
   // ---------- scan run ----------
   get scanning(): boolean {
-    return this.progress?.state === 'running';
+    const s = this.progress?.status;
+    return s === 'running' || s === 'pending';
   }
 
-  async startScan(runName?: string): Promise<void> {
+  async startScan(partial: Partial<ScanOptions> = {}): Promise<void> {
     if (this.scanning) return;
     if (!this.activeConnectionId) {
       this.setStatus(this.tr('no_conn'), 'warn');
       return;
     }
-    if (this.scanTargets.length === 0) {
-      this.setStatus(this.tr('no_targets'), 'warn');
-      return;
-    }
     const options: ScanOptions = {
-      targets: this.scanTargets.map((t) => ({
-        schema: t.schema,
-        table: t.table,
-        ...(t.key_column ? { key_column: t.key_column } : {}),
-      })),
-      ...(runName ? { run_name: runName } : {}),
+      ...DEFAULT_SCAN_OPTIONS,
+      ...partial,
+      // targets always come from the tree checkboxes (empty = all tables)
+      tables: [...this.scanTargets],
     };
     try {
       const runId = await api.scanStart(this.activeConnectionId, options);
       this.runId = runId;
       this.progress = {
         run_id: runId,
-        state: 'running',
-        phase: 'start',
-        total_units: 0,
-        done_units: 0,
+        status: 'pending',
+        current_table: null,
+        tables_total: 0,
+        tables_done: 0,
         rows_scanned: 0,
-        hits: 0,
+        findings_total: 0,
+        rows_in_table: 0,
         message: '',
       };
-      this.info(`scan_start → ${runId}`);
+      const scope =
+        options.tables.length === 0 ? this.tr('all_tables') : `${options.tables.length} tables`;
+      this.info(`scan_start → ${runId} (${scope})`);
       this.beginPolling(runId);
     } catch (e) {
       this.error(e, 'scan_start');
     }
-  }  private beginPolling(runId: string): void {
+  }
+
+  private beginPolling(runId: string): void {
     this.stopPolling();
     let lastMessage = '';
     this.pollTimer = setInterval(async () => {
@@ -289,7 +293,7 @@ class Store {
           lastMessage = p.message;
           this.info(p.message);
         }
-        if (p.state !== 'running') {
+        if (p.status !== 'running' && p.status !== 'pending') {
           this.stopPolling();
           void this.finishScan(p);
         }
@@ -308,8 +312,8 @@ class Store {
   }
 
   private async finishScan(p: ScanProgress): Promise<void> {
-    const label = p.state === 'done' ? '✓' : p.state === 'cancelled' ? '⊘' : '✗';
-    this.info(`scan ${p.state} ${label} (${p.rows_scanned} rows, ${p.hits} hits)`);
+    const label = p.status === 'done' ? '✓' : p.status === 'cancelled' ? '⊘' : '✗';
+    this.info(`scan ${p.status} ${label} (${p.rows_scanned} rows, ${p.findings_total} findings)`);
     try {
       const result = await api.scanResult(p.run_id);
       if (result) {
@@ -321,9 +325,11 @@ class Store {
           payload: result,
         });
       }
+      const kind: LogLevel =
+        p.status === 'done' ? 'ok' : p.status === 'failed' ? 'error' : 'warn';
       this.setStatus(
-        `scan ${p.state}: ${p.rows_scanned} rows / ${p.hits} hits`,
-        p.state === 'done' ? 'ok' : p.state === 'failed' ? 'error' : 'warn',
+        `scan ${p.status}: ${p.rows_scanned} rows / ${p.findings_total} findings`,
+        kind,
       );
     } catch (e) {
       this.error(e, 'scan_result');

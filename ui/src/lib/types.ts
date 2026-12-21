@@ -108,79 +108,97 @@ export interface AiStatus {
   notes: string[];
 }
 
-export interface ScanTarget {
-  schema: string;
-  table: string;
-  key_column?: string;
-}
-
-export interface ScanOptions {
-  targets: ScanTarget[];
-  run_name?: string;
-}
-
-export type ScanState = 'running' | 'done' | 'cancelled' | 'failed';
-
-export interface ScanProgress {
-  run_id: string;
-  state: ScanState;
-  phase: string;
-  total_units: number;
-  done_units: number;
-  rows_scanned: number;
-  hits: number;
-  message: string;
-  error?: string;
-}
-
 export interface DownloadProgress {
   file: string;
   downloaded: number;
   total: number;
 }
 
-// Result payload shape is not frozen; render every field defensively.
-export interface PiiTypeAgg {
-  pii_type?: string;
-  type?: string;
-  count?: number;
-  hits?: number;
-  [key: string]: unknown;
+// ---- Scan types: canonical per docs/spec-ui.md REVISED block (backend-frozen) ----
+
+export type ScanMode = 'meta_only' | 'full';
+
+export type ScanStatus = 'pending' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
+
+export interface ScanOptions {
+  mode: ScanMode;
+  /** "schema.table" strings; empty array = all tables */
+  tables: string[];
+  batch_size: number;
+  /** 0 = unlimited */
+  max_rows: number;
+  /** 1.0 = every row */
+  sample_rate: number;
+  ai_review: boolean;
+  include_clean: boolean;
 }
 
-export interface MaskedSample {
-  table?: string;
-  column?: string;
-  pii_type?: string;
-  row?: number;
-  original?: string;
-  masked?: string;
-  value?: string;
-  [key: string]: unknown;
+export interface ScanProgress {
+  run_id: string;
+  status: ScanStatus;
+  current_table: string | null;
+  tables_total: number;
+  tables_done: number;
+  rows_scanned: number;
+  findings_total: number;
+  rows_in_table: number;
+  message: string;
 }
 
-export interface TableStats {
-  schema?: string;
-  table?: string;
-  name?: string;
-  rows?: number;
-  rows_scanned?: number;
-  hits?: number;
-  [key: string]: unknown;
+export interface Finding {
+  pii_type: string;
+  confidence: number;
+  source: string;
+  detail: string;
+  span: [number, number] | null;
+}
+
+export interface LocatedFinding {
+  row_no: number;
+  row_key: string;
+  column: string;
+  finding: Finding;
+}
+
+export interface MetaRisk {
+  schema: string;
+  table: string;
+  column: string;
+  data_type: string;
+  comment: string | null;
+  pii_type: string;
+  reason: string;
+  confidence: number;
+}
+
+export interface ScanSummary {
+  run_id: string;
+  connection_label: string;
+  mode: ScanMode;
+  status: ScanStatus;
+  started_at: string;
+  finished_at: string | null;
+  tables_total: number;
+  tables_done: number;
+  rows_scanned: number;
+  findings_total: number;
+  duration_ms: number;
+  ai_review_applied: boolean;
+  ai_notes: string[];
+}
+
+export interface ScanTableResult {
+  schema: string;
+  table: string;
+  rows_scanned: number;
+  columns_scanned: number;
+  findings: LocatedFinding[];
+  meta_risks: MetaRisk[];
+  error: string | null;
+  duration_ms: number;
 }
 
 export interface ScanResult {
-  run_id?: string;
-  run_name?: string;
-  state?: string;
-  started_at?: string;
-  finished_at?: string;
-  duration_ms?: number;
-  rows_scanned?: number;
-  hits?: number;
-  tables?: TableStats[];
-  pii_types?: PiiTypeAgg[];
-  samples?: MaskedSample[];
-  ai_notes?: string[];
-  [key: string]: unknown;
+  summary: ScanSummary;
+  tables: ScanTableResult[];
 }
