@@ -40,10 +40,7 @@ pub fn build_prompt(req: &JudgeRequest) -> String {
     options.truncate(24);
     options.push(('Z', "해당 없음 (none of the above)".to_string()));
 
-    let option_lines: Vec<String> = options
-        .iter()
-        .map(|(l, t)| format!("  {l}. {t}"))
-        .collect();
+    let option_lines: Vec<String> = options.iter().map(|(l, t)| format!("  {l}. {t}")).collect();
     format!(
         "STATE: You are a privacy-audit assistant scanning one database cell. \
 The cell value is MASKED for privacy. Column: {col}. Context: {ctx}\n\
@@ -51,8 +48,7 @@ QUESTION: Based on the masked shape (length, separators, digit/letter pattern) \
 and the column meaning, which category does this cell value belong to?\n\
 MASKED VALUE: {masked}\n\
 OPTIONS:\n{opts}\n\
-ANSWER: Reply with ONLY the option letter (e.g. `A`). No explanation.\n"
-,
+ANSWER: Reply with ONLY the option letter (e.g. `A`). No explanation.\n",
         col = req.column,
         ctx = if req.context_note.is_empty() {
             "(none)".to_string()
@@ -76,9 +72,7 @@ fn extract_option_letter(raw: &str) -> Option<char> {
             // Lone letter, or letter followed by separator/punctuation.
             match chars.peek() {
                 None => return Some(first.to_ascii_uppercase()),
-                Some(&next) if !next.is_alphabetic() => {
-                    return Some(first.to_ascii_uppercase())
-                }
+                Some(&next) if !next.is_alphabetic() => return Some(first.to_ascii_uppercase()),
                 _ => {}
             }
         }
@@ -197,7 +191,10 @@ mod tests {
                 pii: Some(PiiType::Srn)
             }
         );
-        assert!(matches!(parse_answer("???", &r), JudgeAnswer::Unparseable(_)));
+        assert!(matches!(
+            parse_answer("???", &r),
+            JudgeAnswer::Unparseable(_)
+        ));
         // Out-of-range letter (C beyond candidates) → unparseable.
         assert!(matches!(parse_answer("C", &r), JudgeAnswer::Unparseable(_)));
     }

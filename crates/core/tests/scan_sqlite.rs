@@ -9,9 +9,7 @@ use piiscan_core::config::{AppPaths, Settings};
 use piiscan_core::db::{ConnectionConfig, DbKind, PoolCache};
 use piiscan_core::models::ModelManager;
 use piiscan_core::rules::{PiiType, RuleEngine};
-use piiscan_core::scan::{
-    run_scan_once, ScanContext, ScanMode, ScanOptions, ScanStatus,
-};
+use piiscan_core::scan::{run_scan_once, ScanContext, ScanMode, ScanOptions, ScanStatus};
 
 /// Build a valid Korean RRN in canonical `YYMMDD-7digits` form (the final
 /// digit is the mod-11 check digit).
@@ -68,7 +66,11 @@ async fn sqlite_end_to_end_full_and_meta_scan() {
 
     let rows = vec![
         (rrn("800101123456"), "gomin@example.com", "clean note"),
-        (rrn("900215987654"), "other.user@test.co.kr", "another clean note"),
+        (
+            rrn("900215987654"),
+            "other.user@test.co.kr",
+            "another clean note",
+        ),
     ];
     for (i, (rn, em, memo)) in rows.iter().enumerate() {
         sqlx::query("INSERT INTO users (id, resident_no, email, memo) VALUES (?1, ?2, ?3, ?4)")
@@ -111,7 +113,10 @@ async fn sqlite_end_to_end_full_and_meta_scan() {
     );
     // Raw values never appear in findings (only type/confidence/detail).
     for f in &t.findings {
-        assert!(!f.finding.detail.contains(&rrn("800101123456")), "raw leak in detail");
+        assert!(
+            !f.finding.detail.contains(&rrn("800101123456")),
+            "raw leak in detail"
+        );
     }
 
     // ---- Function B: metadata-only scan flags the resident_no column ----

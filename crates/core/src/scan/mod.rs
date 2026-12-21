@@ -186,8 +186,7 @@ impl ScanHandle {
 
     pub fn cancel(&self) {
         self.inner.cancel.store(true, Ordering::SeqCst);
-        self.inner
-            .set_status(ScanStatus::Cancelled, "취소 요청됨");
+        self.inner.set_status(ScanStatus::Cancelled, "취소 요청됨");
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -212,8 +211,7 @@ impl ScanHandle {
         let mut ai_notes = Vec::new();
         let mut ai_review_applied = false;
         let start = std::time::Instant::now();
-        let started_at =
-            chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let started_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let run_id = handle.progress().run_id.clone();
 
         for (i, t) in tables.iter().enumerate() {
@@ -223,8 +221,7 @@ impl ScanHandle {
             {
                 let mut p = handle.inner.progress.lock().expect("progress lock");
                 p.current_table = Some(format!("{}.{}", t.schema, t.name));
-                p.message =
-                    format!("({}/{}) {}.{} 스캔 중", i + 1, total, t.schema, t.name);
+                p.message = format!("({}/{}) {}.{} 스캔 중", i + 1, total, t.schema, t.name);
             }
             let table_result = match opts.mode {
                 ScanMode::MetaOnly => table_scan::scan_meta_only(&ctx, t).await,
@@ -242,10 +239,8 @@ impl ScanHandle {
                             }
                             Ok(None) => r,
                             Err(e) => {
-                                ai_notes.push(format!(
-                                    "{}.{}: AI 리뷰 스킵 — {e}",
-                                    t.schema, t.name
-                                ));
+                                ai_notes
+                                    .push(format!("{}.{}: AI 리뷰 스킵 — {e}", t.schema, t.name));
                                 r
                             }
                         }
@@ -296,15 +291,17 @@ impl ScanHandle {
         {
             let mut p = handle.inner.progress.lock().expect("progress lock");
             p.status = result.summary.status;
-            p.message =
-                format!("완료: {}개 findings", result.summary.findings_total);
+            p.message = format!("완료: {}개 findings", result.summary.findings_total);
         }
         result
     }
 }
 
 /// Deduplicate merged findings by (row, column, rule).
-fn merge_findings(mut base: Vec<LocatedFinding>, extra: Vec<LocatedFinding>) -> Vec<LocatedFinding> {
+fn merge_findings(
+    mut base: Vec<LocatedFinding>,
+    extra: Vec<LocatedFinding>,
+) -> Vec<LocatedFinding> {
     base.extend(extra);
     base.sort_by(|a, b| {
         (a.row_no, &a.column, a.finding.pii_type).cmp(&(b.row_no, &b.column, b.finding.pii_type))
@@ -332,10 +329,7 @@ pub fn start_scan(ctx: Arc<ScanContext>) -> ScanHandle {
     let handle = ScanHandle {
         inner: Arc::new(ScanInner {
             progress: Mutex::new(ScanProgress {
-                run_id: format!(
-                    "run-{}",
-                    chrono::Utc::now().timestamp_millis()
-                ),
+                run_id: format!("run-{}", chrono::Utc::now().timestamp_millis()),
                 status: ScanStatus::Pending,
                 ..Default::default()
             }),

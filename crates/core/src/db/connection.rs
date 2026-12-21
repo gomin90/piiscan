@@ -84,7 +84,10 @@ impl DbKind {
         if id.is_empty() {
             bail!("identifier must not be empty");
         }
-        if id.chars().any(|c| c.is_control() || matches!(c, '"' | '`' | '\\')) {
+        if id
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '"' | '`' | '\\'))
+        {
             bail!("unsafe identifier: {id:?}");
         }
         Ok(())
@@ -255,7 +258,9 @@ pub async fn test_connection(cfg: &ConnectionConfig) -> TestResult {
         Err(e) => return finish(false, None, Some(format!("URL parse failed: {e}"))),
     };
     let fut = async {
-        let pool = AnyPool::connect_with(opts).await.context("connection failed")?;
+        let pool = AnyPool::connect_with(opts)
+            .await
+            .context("connection failed")?;
         let version: String = sqlx::query_scalar(cfg.kind.version_query())
             .fetch_one(&pool)
             .await
@@ -289,9 +294,9 @@ impl PoolCache {
         }
         ensure_drivers().await;
         let url = cfg.to_url()?;
-        let opts = url.parse::<AnyConnectOptions>().with_context(|| {
-            format!("invalid connection URL for '{}'", cfg.name)
-        })?;
+        let opts = url
+            .parse::<AnyConnectOptions>()
+            .with_context(|| format!("invalid connection URL for '{}'", cfg.name))?;
         let pool = AnyPool::connect_with(opts)
             .await
             .with_context(|| format!("failed to connect to '{}'", cfg.name))?;

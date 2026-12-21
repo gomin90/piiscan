@@ -52,7 +52,7 @@ impl Hll {
         let h = self.hash(value);
         let idx = (h >> (64 - self.p as u32)) as usize;
         let rest = h << self.p as u32; // keep p bits shifted out
-        // position of the first leading 1 in the remaining bits (1..=64-p)
+                                       // position of the first leading 1 in the remaining bits (1..=64-p)
         let mut rho;
         if rest != 0 {
             rho = rest.leading_zeros() as u8 + 1;

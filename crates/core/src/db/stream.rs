@@ -143,24 +143,20 @@ impl TableReader {
     fn bind_key_value(&self, last: &str) -> Result<KeyBind> {
         let key = self.source.key_column.as_deref().unwrap_or("");
         let col = self.source.columns.iter().find(|c| c.name == key);
-        let t = col
-            .map(|c| c.data_type.to_lowercase())
-            .unwrap_or_default();
+        let t = col.map(|c| c.data_type.to_lowercase()).unwrap_or_default();
         if t.contains("float")
             || t.contains("double")
             || t.contains("real")
             || t.contains("numeric")
             || t.contains("decimal")
         {
-            Ok(KeyBind::Float(
-                last.parse()
-                    .with_context(|| format!("key value {last:?} is not a float"))?,
-            ))
+            Ok(KeyBind::Float(last.parse().with_context(|| {
+                format!("key value {last:?} is not a float")
+            })?))
         } else if t.contains("int") || t.contains("serial") || t.contains("bigint") {
-            Ok(KeyBind::Int(
-                last.parse()
-                    .with_context(|| format!("key value {last:?} is not an integer"))?,
-            ))
+            Ok(KeyBind::Int(last.parse().with_context(|| {
+                format!("key value {last:?} is not an integer")
+            })?))
         } else {
             Ok(KeyBind::Text(last.to_string()))
         }

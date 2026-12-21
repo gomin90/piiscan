@@ -25,7 +25,9 @@ pub async fn analyze_table(
         let lower = haystack.to_lowercase();
         for &pii in pii_candidates() {
             if hint_keywords(pii).iter().any(|k| lower.contains(k)) {
-                let reason = if hint_keywords(pii).iter().any(|k| c.name.to_lowercase().contains(k))
+                let reason = if hint_keywords(pii)
+                    .iter()
+                    .any(|k| c.name.to_lowercase().contains(k))
                 {
                     "column_name".to_string()
                 } else {

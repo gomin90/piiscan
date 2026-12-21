@@ -9,11 +9,9 @@ use std::sync::{Arc, Mutex};
 use piiscan_core::ai::{AiEngine, AiStatus};
 use piiscan_core::config::{AppPaths, Settings};
 use piiscan_core::db::metadata::{list_columns, list_schemas, list_tables, ColumnInfo, TableInfo};
-use piiscan_core::db::{
-    test_connection, ConnectionConfig, ConnectionStore, PoolCache, TestResult,
-};
-use piiscan_core::models::hub::HubModel;
+use piiscan_core::db::{test_connection, ConnectionConfig, ConnectionStore, PoolCache, TestResult};
 use piiscan_core::models::catalog::CatalogModel;
+use piiscan_core::models::hub::HubModel;
 use piiscan_core::models::{InstalledModel, ModelManager};
 use piiscan_core::rules::RuleEngine;
 use piiscan_core::scan::{
@@ -117,10 +115,7 @@ fn connections_remove(state: State<'_, AppState>, id: String) -> Result<bool, St
 }
 
 #[tauri::command]
-async fn connections_test(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<TestResult, String> {
+async fn connections_test(state: State<'_, AppState>, id: String) -> Result<TestResult, String> {
     let store = load_store(&state);
     let cfg = store
         .get(&id)
@@ -215,11 +210,12 @@ fn models_remove(state: State<'_, AppState>, key: String) -> Result<bool, String
 }
 
 #[tauri::command]
-async fn models_search(
-    state: State<'_, AppState>,
-    query: String,
-) -> Result<Vec<HubModel>, String> {
-    state.models.search_hf(&query, 20).await.map_err(|e| e.to_string())
+async fn models_search(state: State<'_, AppState>, query: String) -> Result<Vec<HubModel>, String> {
+    state
+        .models
+        .search_hf(&query, 20)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------------------

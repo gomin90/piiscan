@@ -97,14 +97,12 @@ impl AiEngine {
                         ));
                     }
                 }
-                Some(_) => {
-                    status.notes.push("활성 판정 모델이 JudgeGguf 종류가 아닙니다.".into())
-                }
-                None => {
-                    status
-                        .notes
-                        .push(format!("활성 판정 모델 '{key}'이(가) 설치되어 있지 않습니다."))
-                }
+                Some(_) => status
+                    .notes
+                    .push("활성 판정 모델이 JudgeGguf 종류가 아닙니다.".into()),
+                None => status.notes.push(format!(
+                    "활성 판정 모델 '{key}'이(가) 설치되어 있지 않습니다."
+                )),
             }
         }
 
@@ -131,14 +129,12 @@ impl AiEngine {
                         ));
                     }
                 }
-                Some(_) => {
-                    status.notes.push("활성 NER 모델이 NerOnnx 종류가 아닙니다.".into())
-                }
-                None => {
-                    status
-                        .notes
-                        .push(format!("활성 NER 모델 '{key}'이(가) 설치되어 있지 않습니다."))
-                }
+                Some(_) => status
+                    .notes
+                    .push("활성 NER 모델이 NerOnnx 종류가 아닙니다.".into()),
+                None => status.notes.push(format!(
+                    "활성 NER 모델 '{key}'이(가) 설치되어 있지 않습니다."
+                )),
             }
         }
 

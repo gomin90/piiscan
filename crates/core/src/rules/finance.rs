@@ -26,12 +26,7 @@ impl super::Detector for CreditCardDetector {
     fn detect(&self, value: &str, ctx: &CellContext) -> Vec<Finding> {
         static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
         // 13–19 digits optionally grouped by spaces/hyphens.
-        let re = RE.get_or_init(|| {
-            regex::Regex::new(
-                r"\d(?:[ -]?\d){12,18}",
-            )
-            .unwrap()
-        });
+        let re = RE.get_or_init(|| regex::Regex::new(r"\d(?:[ -]?\d){12,18}").unwrap());
         let hinted = ctx.column_matches(hint_keywords(PiiType::CreditCardNumber));
         let mut out = Vec::new();
         // Look-around replacement: reject matches adjacent to other digits.
@@ -74,9 +69,7 @@ impl super::Detector for BankAccountDetector {
     }
     fn detect(&self, value: &str, ctx: &CellContext) -> Vec<Finding> {
         static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-        let re = RE.get_or_init(|| {
-            regex::Regex::new(r"\d{2,4}(?:[ -]?\d){8,12}").unwrap()
-        });
+        let re = RE.get_or_init(|| regex::Regex::new(r"\d{2,4}(?:[ -]?\d){8,12}").unwrap());
         let hinted = ctx.column_matches(hint_keywords(PiiType::BankAccountNumber));
         let mut out = Vec::new();
         for m in bounded_find_iter(re, value, |c| c.is_ascii_digit()) {
@@ -119,7 +112,9 @@ mod tests {
         assert_eq!(f.len(), 1);
         assert!(f[0].confidence >= 0.97);
         // Luhn-invalid → nothing.
-        assert!(d.detect("4111-1111-1111-1112", &CellContext::default()).is_empty());
+        assert!(d
+            .detect("4111-1111-1111-1112", &CellContext::default())
+            .is_empty());
         // 16 digits luhn-valid but unknown prefix.
         let f2 = d.detect("1234567890123456", &CellContext::default());
         if !f2.is_empty() {

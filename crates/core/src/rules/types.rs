@@ -188,21 +188,38 @@ pub fn hint_keywords(pii: PiiType) -> &'static [&'static str] {
         CreditCardNumber => &["카드", "card", "credit", "pan"],
         BankAccountNumber => &["계좌", "account", "bank", "accno", "acc_no"],
         InsuranceNo => &["보험", "insurance", "건보", "health"],
-        PhoneNumber => &[
-            "전화", "phone", "mobile", "휴대", "tel", "연락처", "hp",
-        ],
+        PhoneNumber => &["전화", "phone", "mobile", "휴대", "tel", "연락처", "hp"],
         EmailAddress => &["이메일", "email", "e_mail", "mail"],
         FullName => &[
-            "이름", "성명", "name", "custname", "full_name", "username", "user_name",
+            "이름",
+            "성명",
+            "name",
+            "custname",
+            "full_name",
+            "username",
+            "user_name",
         ],
         StreetAddress => &["주소", "address", "addr", "도로명", "지번"],
         DateOfBirth => &["생년", "birth", "dob", "birthday", "생일"],
-        GeoLocation => &["위도", "경도", "lat", "lon", "좌표", "coord", "gps", "location"],
+        GeoLocation => &[
+            "위도", "경도", "lat", "lon", "좌표", "coord", "gps", "location",
+        ],
         DeviceIdentifier => &["imei", "단말", "device"],
         TelecomIdentifier => &["imsi", "msisdn", "telecom"],
         SecretCredential => &[
-            "비밀", "secret", "token", "apikey", "api_key", "password", "passwd", "pwd",
-            "credential", "access_key", "private_key", "암호", "비밀번호",
+            "비밀",
+            "secret",
+            "token",
+            "apikey",
+            "api_key",
+            "password",
+            "passwd",
+            "pwd",
+            "credential",
+            "access_key",
+            "private_key",
+            "암호",
+            "비밀번호",
         ],
         OtherPii => &[],
     }
@@ -214,20 +231,33 @@ pub fn column_type_boost(ctx: &CellContext, pii: PiiType) -> f64 {
         return 1.0;
     };
     let ct = ct.to_lowercase();
-    let is_numeric = ct.contains("int") || ct.contains("numeric") || ct.contains("decimal")
-        || ct.contains("float") || ct.contains("double") || ct.contains("real");
+    let is_numeric = ct.contains("int")
+        || ct.contains("numeric")
+        || ct.contains("decimal")
+        || ct.contains("float")
+        || ct.contains("double")
+        || ct.contains("real");
     match pii {
-        PiiType::EmailAddress | PiiType::FullName | PiiType::StreetAddress
-        | PiiType::SecretCredential | PiiType::GeoLocation => {
+        PiiType::EmailAddress
+        | PiiType::FullName
+        | PiiType::StreetAddress
+        | PiiType::SecretCredential
+        | PiiType::GeoLocation => {
             if is_numeric {
                 0.8
             } else {
                 1.0
             }
         }
-        PiiType::Srn | PiiType::CreditCardNumber | PiiType::BankAccountNumber
-        | PiiType::PhoneNumber | PiiType::UsSsn | PiiType::BizRegNo
-        | PiiType::DeviceIdentifier | PiiType::TelecomIdentifier | PiiType::InsuranceNo
+        PiiType::Srn
+        | PiiType::CreditCardNumber
+        | PiiType::BankAccountNumber
+        | PiiType::PhoneNumber
+        | PiiType::UsSsn
+        | PiiType::BizRegNo
+        | PiiType::DeviceIdentifier
+        | PiiType::TelecomIdentifier
+        | PiiType::InsuranceNo
         | PiiType::DateOfBirth => {
             if is_numeric || !ct.is_empty() {
                 1.0

@@ -64,19 +64,13 @@ pub async fn list_schemas(kind: DbKind, pool: &AnyPool) -> Result<Vec<String>> {
 }
 
 /// List tables and views of one schema.
-pub async fn list_tables(
-    kind: DbKind,
-    pool: &AnyPool,
-    schema: &str,
-) -> Result<Vec<TableInfo>> {
+pub async fn list_tables(kind: DbKind, pool: &AnyPool, schema: &str) -> Result<Vec<TableInfo>> {
     kind.validate_ident(schema)?;
     let sql = match kind {
-        DbKind::Sqlite => {
-            "SELECT name, type FROM sqlite_master \
+        DbKind::Sqlite => "SELECT name, type FROM sqlite_master \
              WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' \
              ORDER BY name"
-                .to_string()
-        }
+            .to_string(),
         _ => format!(
             "SELECT table_name, table_type FROM information_schema.tables \
              WHERE table_schema = $1 AND table_type IN ('BASE TABLE','VIEW') \
@@ -124,11 +118,7 @@ pub async fn list_columns(
     }
 }
 
-async fn list_columns_sqlite(
-    pool: &AnyPool,
-    schema: &str,
-    table: &str,
-) -> Result<Vec<ColumnInfo>> {
+async fn list_columns_sqlite(pool: &AnyPool, schema: &str, table: &str) -> Result<Vec<ColumnInfo>> {
     let qname = DbKind::Sqlite.quote_ident(table);
     let sql = format!("PRAGMA table_info({qname})");
     // qname is a quoted identifier validated by `validate_ident` upstream.
@@ -202,8 +192,9 @@ async fn list_columns_std(
         let name: String = r.try_get(0)?;
         let position: i64 = r.try_get(1)?;
         let data_type: String = r.try_get::<Option<String>, _>(2)?.unwrap_or_default();
-        let is_nullable: String =
-            r.try_get::<Option<String>, _>(3)?.unwrap_or_else(|| "YES".into());
+        let is_nullable: String = r
+            .try_get::<Option<String>, _>(3)?
+            .unwrap_or_else(|| "YES".into());
         let max_length: Option<i64> = r.try_get(4)?;
         let comment: Option<String> = if kind == DbKind::Mysql {
             r.try_get::<Option<String>, _>(5).ok().flatten()
@@ -256,10 +247,9 @@ async fn list_columns_std(
             .await
         {
             for r in &cm_rows {
-                if let (Ok(name), Ok(Some(cm))) = (
-                    r.try_get::<String, _>(0),
-                    r.try_get::<Option<String>, _>(1),
-                ) {
+                if let (Ok(name), Ok(Some(cm))) =
+                    (r.try_get::<String, _>(0), r.try_get::<Option<String>, _>(1))
+                {
                     if !cm.trim().is_empty() {
                         comments.insert(name, cm);
                     }
@@ -302,10 +292,6 @@ pub fn qualified_name(kind: DbKind, schema: &str, table: &str) -> String {
     if kind == DbKind::Sqlite {
         kind.quote_ident(table)
     } else {
-        format!(
-            "{}.{}",
-            kind.quote_ident(schema),
-            kind.quote_ident(table)
-        )
+        format!("{}.{}", kind.quote_ident(schema), kind.quote_ident(table))
     }
 }

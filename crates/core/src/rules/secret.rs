@@ -53,8 +53,10 @@ impl super::Detector for SecretDetector {
                     "huggingface_token",
                 ),
                 (
-                    regex::Regex::new(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
-                        .unwrap(),
+                    regex::Regex::new(
+                        r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+                    )
+                    .unwrap(),
                     0.85,
                     "jwt",
                 ),
@@ -86,24 +88,31 @@ impl super::Detector for SecretDetector {
             ]
         });
         for (re, base, tag) in aws {
-            for m in bounded_find_iter(re, value, |c| {
-                c.is_ascii_uppercase() || c.is_ascii_digit()
-            }) {
-                let conf = if hinted { (*base + 0.03).min(0.99) } else { *base };
+            for m in bounded_find_iter(re, value, |c| c.is_ascii_uppercase() || c.is_ascii_digit())
+            {
+                let conf = if hinted {
+                    (*base + 0.03).min(0.99)
+                } else {
+                    *base
+                };
                 out.push(mk(conf, tag, Some((m.start(), m.end()))));
             }
         }
         for (re, base, tag) in prefixed {
             for m in re.find_iter(value) {
-                let conf = if hinted { (*base + 0.03).min(0.99) } else { *base };
+                let conf = if hinted {
+                    (*base + 0.03).min(0.99)
+                } else {
+                    *base
+                };
                 out.push(mk(conf, tag, Some((m.start(), m.end()))));
             }
         }
 
         // High-entropy generic tokens (20+ chars, mixed classes).
         static TOKENISH: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-        let tokenish = TOKENISH
-            .get_or_init(|| regex::Regex::new(r"[A-Za-z0-9+/_=.:-]{20,}").unwrap());
+        let tokenish =
+            TOKENISH.get_or_init(|| regex::Regex::new(r"[A-Za-z0-9+/_=.:-]{20,}").unwrap());
         for m in tokenish.find_iter(value) {
             let tok = m.as_str();
             let has_digit = tok.chars().any(|c| c.is_ascii_digit());

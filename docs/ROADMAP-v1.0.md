@@ -75,11 +75,12 @@
 리스크: `ort`(rc 핀)·`llama-cpp-2`(0.x) 상류 breakingchange — 반드시 피처 뒤에만,
 빌드 실패 시 규칙 엔진 단독 동작 불변식을 M3 E2E로 고정.
 
-## 5. 브랜치·버전 전략 (결정 필요)
+## 5. 브랜치·버전 전략 — 결정 완료 (2026-12-21)
 
-- 옵션 A: rust-rewrite를 새 `main`으로 승격(legacy는 `legacy-py` 태그/브랜치로 보존).
-- 옵션 B: main=legacy 유지, rust-rewrite를 개발 라인으로 계속.
-- 번호: legacy 번호line 상속(0.8→1.0) 권장 — M3까지 0.x, M7에서 1.0.0.
+- 옵션 A 실행: Rust 재작성을 `main`으로 승격(force-push). legacy Python 히스토리는
+  `legacy-py` 브랜치(31752dd)와 기존 태그(v0.3.0…v0.7.1)로 보존. `dev/pii-policy-accuracy`는 legacy 계열로 유지.
+- 버전 번호계승 실행: 재작성 자체 버전 0.1.0 → **0.8.0**(legacy v0.7.x 계승).
+  §4의 "v0.2" 표기는 계승 기준 **v0.9.0**(M3)으로 읽는다. M7에서 1.0.0.
 
 ## 6. 목업 실행 증거 (당일)
 

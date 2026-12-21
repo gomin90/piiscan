@@ -26,10 +26,9 @@ impl super::Detector for GeoDetector {
         let mut out = Vec::new();
 
         static PAIR: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-        let pair = PAIR
-            .get_or_init(|| {
-                regex::Regex::new(r"(-?\d{1,2}\.\d{4,})\s*[,;/ ]\s*(-?\d{1,3}\.\d{4,})").unwrap()
-            });
+        let pair = PAIR.get_or_init(|| {
+            regex::Regex::new(r"(-?\d{1,2}\.\d{4,})\s*[,;/ ]\s*(-?\d{1,3}\.\d{4,})").unwrap()
+        });
         if let Some(m) = pair.captures(value) {
             let lat: f64 = m
                 .get(1)
@@ -57,8 +56,7 @@ impl super::Detector for GeoDetector {
 
         // Single high-precision value in a lat/lon range.
         static SINGLE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-        let single = SINGLE
-            .get_or_init(|| regex::Regex::new(r"-?\d{1,3}\.\d{4,}").unwrap());
+        let single = SINGLE.get_or_init(|| regex::Regex::new(r"-?\d{1,3}\.\d{4,}").unwrap());
         // Look-around replacement: reject matches adjacent to digits or dots.
         for m in bounded_find_iter(single, value, |c| c.is_ascii_digit() || c == '.') {
             let v: f64 = m.as_str().parse().unwrap_or(f64::NAN);

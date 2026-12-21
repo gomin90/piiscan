@@ -135,11 +135,7 @@ pub fn neighbour_ok(hay: &str, m: &regex::Match, bad: impl Fn(char) -> bool) -> 
 
 /// `find_iter` with neighbour filtering (look-around replacement). Returns
 /// a Vec (matches borrow `hay`) to keep the lifetime story simple.
-pub fn bounded_find_iter<'t, F>(
-    re: &regex::Regex,
-    hay: &'t str,
-    bad: F,
-) -> Vec<regex::Match<'t>>
+pub fn bounded_find_iter<'t, F>(re: &regex::Regex, hay: &'t str, bad: F) -> Vec<regex::Match<'t>>
 where
     F: Fn(char) -> bool + Copy,
 {
@@ -149,11 +145,7 @@ where
 }
 
 /// `find` with neighbour filtering (look-around replacement).
-pub fn bounded_find<'t, F>(
-    re: &regex::Regex,
-    hay: &'t str,
-    bad: F,
-) -> Option<regex::Match<'t>>
+pub fn bounded_find<'t, F>(re: &regex::Regex, hay: &'t str, bad: F) -> Option<regex::Match<'t>>
 where
     F: Fn(char) -> bool + Copy,
 {

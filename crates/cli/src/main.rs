@@ -15,7 +15,11 @@ use piiscan_core::rules::RuleEngine;
 use piiscan_core::scan::{run_scan_once, ScanContext, ScanMode, ScanOptions};
 
 #[derive(Parser)]
-#[command(name = "piiscan-cli", version, about = "piiscan database PII scanner (CLI)")]
+#[command(
+    name = "piiscan-cli",
+    version,
+    about = "piiscan database PII scanner (CLI)"
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -186,8 +190,8 @@ async fn conn_cmd(json: bool, paths: &AppPaths, cmd: ConnCmd) -> Result<()> {
             database,
             sqlite_path,
         } => {
-            let kind = DbKind::from_loose(&kind)
-                .with_context(|| format!("unknown db kind {kind:?}"))?;
+            let kind =
+                DbKind::from_loose(&kind).with_context(|| format!("unknown db kind {kind:?}"))?;
             let mut cfg = ConnectionConfig::new(name, kind);
             cfg.host = host;
             cfg.port = port;
@@ -356,8 +360,11 @@ async fn models_cmd(json: bool, paths: &AppPaths, cmd: ModelsCmd) -> Result<()> 
     let models = ModelManager::new(paths);
     match cmd {
         ModelsCmd::List => {
-            let installed: HashMap<String, _> =
-                models.installed().into_iter().map(|m| (m.key.clone(), m)).collect();
+            let installed: HashMap<String, _> = models
+                .installed()
+                .into_iter()
+                .map(|m| (m.key.clone(), m))
+                .collect();
             if json {
                 let mut out = Vec::new();
                 for c in piiscan_core::models::catalog::catalog() {
@@ -391,7 +398,11 @@ async fn models_cmd(json: bool, paths: &AppPaths, cmd: ModelsCmd) -> Result<()> 
                 }
                 let non_catalog: Vec<_> = installed
                     .values()
-                    .filter(|m| !piiscan_core::models::catalog::catalog().iter().any(|c| c.key == m.key))
+                    .filter(|m| {
+                        !piiscan_core::models::catalog::catalog()
+                            .iter()
+                            .any(|c| c.key == m.key)
+                    })
                     .collect();
                 if !non_catalog.is_empty() {
                     println!("\nINSTALLED (non-catalog)");
@@ -437,7 +448,10 @@ async fn models_cmd(json: bool, paths: &AppPaths, cmd: ModelsCmd) -> Result<()> 
                 println!("{}", serde_json::to_string_pretty(&results)?);
             } else {
                 for m in results {
-                    println!("{:<60} downloads={:<9} likes={}", m.id, m.downloads, m.likes);
+                    println!(
+                        "{:<60} downloads={:<9} likes={}",
+                        m.id, m.downloads, m.likes
+                    );
                 }
             }
             Ok(())

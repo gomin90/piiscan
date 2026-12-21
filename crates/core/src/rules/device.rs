@@ -42,8 +42,7 @@ impl super::Detector for ImeiDetector {
         }
         if out.is_empty() && hinted {
             static RE14: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-            let re14 =
-                RE14.get_or_init(|| regex::Regex::new(r"\d{14}").unwrap());
+            let re14 = RE14.get_or_init(|| regex::Regex::new(r"\d{14}").unwrap());
             for m in bounded_find_iter(re14, value, |c| c.is_ascii_digit()) {
                 let digits = digits_only(m.as_str());
                 // IMEI without check digit: luhn over 14 digits + assumed 0.
@@ -103,7 +102,12 @@ impl super::Detector for ImsiDetector {
             } else {
                 "imsi15_mcc_known"
             };
-            out.push(mk(PiiType::TelecomIdentifier, conf, detail, Some((m.start(), m.end()))));
+            out.push(mk(
+                PiiType::TelecomIdentifier,
+                conf,
+                detail,
+                Some((m.start(), m.end())),
+            ));
         }
         out
     }
@@ -120,12 +124,6 @@ mod tests {
 
     /// Build a Luhn-valid 15-digit IMEI-like number from a 14-digit prefix.
     fn luhn_complete(prefix14: &str) -> String {
-        let mut s = prefix14.to_string();
-        for _ in 0..10 {
-            let candidate = format!("{s}0"); // placeholder, fixed below
-            let _ = candidate;
-            break;
-        }
         // brute force the check digit
         for c in 0..=9u8 {
             let mut t = prefix14.to_string();
@@ -134,6 +132,7 @@ mod tests {
                 return t;
             }
         }
+        let mut s = prefix14.to_string();
         s.push('0');
         s
     }
@@ -154,6 +153,8 @@ mod tests {
         let f = d.detect("450021234567890", &CellContext::new("t", "imsi"));
         assert_eq!(f.len(), 1);
         assert!(f[0].confidence >= 0.85);
-        assert!(d.detect("123456789012345", &CellContext::default()).is_empty());
+        assert!(d
+            .detect("123456789012345", &CellContext::default())
+            .is_empty());
     }
 }

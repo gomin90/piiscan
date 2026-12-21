@@ -49,12 +49,7 @@ impl super::Detector for SrnDetector {
             } else {
                 (0.72, "checksum_ok+date_implausible")
             };
-            out.push(mk(
-                PiiType::Srn,
-                base,
-                detail,
-                Some((m.start(), m.end())),
-            ));
+            out.push(mk(PiiType::Srn, base, detail, Some((m.start(), m.end()))));
         }
         out
     }
@@ -73,9 +68,7 @@ impl super::Detector for ForeignerRegDetector {
     }
     fn detect(&self, value: &str, ctx: &CellContext) -> Vec<Finding> {
         static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-        let re = RE.get_or_init(|| {
-            regex::Regex::new(r"(?i)\d{2}[A-Z]\d{7}").unwrap()
-        });
+        let re = RE.get_or_init(|| regex::Regex::new(r"(?i)\d{2}[A-Z]\d{7}").unwrap());
         let hinted = ctx.column_matches(hint_keywords(PiiType::ForeignerRegNo));
         let mut out = Vec::new();
         // Reject matches embedded in longer alphanumeric runs.
@@ -104,9 +97,7 @@ impl super::Detector for DriverLicenseDetector {
     }
     fn detect(&self, value: &str, ctx: &CellContext) -> Vec<Finding> {
         static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-        let re = RE.get_or_init(|| {
-            regex::Regex::new(r"\d{2}-\d{2}-\d{6}-\d{1,2}").unwrap()
-        });
+        let re = RE.get_or_init(|| regex::Regex::new(r"\d{2}-\d{2}-\d{6}-\d{1,2}").unwrap());
         let hinted = ctx.column_matches(hint_keywords(PiiType::DriverLicenseNo));
         let mut out = Vec::new();
         for m in bounded_find_iter(re, value, |c| c.is_ascii_digit()) {
@@ -132,8 +123,7 @@ impl super::Detector for UsSsnDetector {
     }
     fn detect(&self, value: &str, _ctx: &CellContext) -> Vec<Finding> {
         static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-        let re =
-            RE.get_or_init(|| regex::Regex::new(r"\d{3}-\d{2}-\d{4}").unwrap());
+        let re = RE.get_or_init(|| regex::Regex::new(r"\d{3}-\d{2}-\d{4}").unwrap());
         let mut out = Vec::new();
         for m in bounded_find_iter(re, value, |c| c.is_ascii_digit()) {
             let digits: String = m.as_str().chars().filter(|c| c.is_ascii_digit()).collect();
@@ -163,9 +153,7 @@ impl super::Detector for BizRegDetector {
     }
     fn detect(&self, value: &str, ctx: &CellContext) -> Vec<Finding> {
         static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-        let re = RE.get_or_init(|| {
-            regex::Regex::new(r"\d{3}-?\d{2}-?\d{5}").unwrap()
-        });
+        let re = RE.get_or_init(|| regex::Regex::new(r"\d{3}-?\d{2}-?\d{5}").unwrap());
         let col_hint = ctx.column_matches(hint_keywords(PiiType::BizRegNo));
         let tbl_hint = ctx
             .table

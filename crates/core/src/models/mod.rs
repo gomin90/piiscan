@@ -52,8 +52,8 @@ pub struct ModelManager {
 
 impl ModelManager {
     pub fn new(paths: &AppPaths) -> Self {
-        let manifest = crate::config::read_json_file(&Self::manifest_path_for(paths))
-            .unwrap_or_default();
+        let manifest =
+            crate::config::read_json_file(&Self::manifest_path_for(paths)).unwrap_or_default();
         Self {
             paths: paths.clone(),
             inner: Mutex::new(ManifestState { manifest }),
@@ -70,7 +70,12 @@ impl ModelManager {
     }
 
     pub fn installed(&self) -> Vec<InstalledModel> {
-        self.inner.lock().expect("manifest lock").manifest.installed.clone()
+        self.inner
+            .lock()
+            .expect("manifest lock")
+            .manifest
+            .installed
+            .clone()
     }
 
     pub fn find(&self, key: &str) -> Option<InstalledModel> {
@@ -108,7 +113,10 @@ impl ModelManager {
     ) -> Result<InstalledModel> {
         let c = catalog::find(key).context("unknown catalog model")?;
         if !c.runnable {
-            bail!("{} is listed for reference only (not directly runnable)", c.key);
+            bail!(
+                "{} is listed for reference only (not directly runnable)",
+                c.key
+            );
         }
         self.download(
             c.key,

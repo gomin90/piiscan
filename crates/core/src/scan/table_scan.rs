@@ -15,11 +15,13 @@ const MAX_FINDINGS_PER_TABLE: usize = 100_000;
 /// System schemas never scanned by default.
 fn is_system_schema(kind: crate::db::DbKind, schema: &str) -> bool {
     match kind {
-        crate::db::DbKind::Postgres => matches!(
+        crate::db::DbKind::Postgres => {
+            matches!(schema, "information_schema" | "pg_catalog" | "pg_toast")
+        }
+        crate::db::DbKind::Mysql => matches!(
             schema,
-            "information_schema" | "pg_catalog" | "pg_toast"
+            "information_schema" | "mysql" | "performance_schema" | "sys"
         ),
-        crate::db::DbKind::Mysql => matches!(schema, "information_schema" | "mysql" | "performance_schema" | "sys"),
         crate::db::DbKind::Sqlite => schema.starts_with("sqlite_"),
     }
 }
@@ -65,10 +67,7 @@ pub async fn select_tables(ctx: &ScanContext) -> Vec<TableInfo> {
 }
 
 /// Metadata-only scan (Function B for a single table).
-pub async fn scan_meta_only(
-    ctx: &ScanContext,
-    table: &TableInfo,
-) -> ScanTableResult {
+pub async fn scan_meta_only(ctx: &ScanContext, table: &TableInfo) -> ScanTableResult {
     let t0 = std::time::Instant::now();
     let (meta_risks, columns_scanned) = match super::meta_scan::analyze_table(ctx, table).await {
         Ok(r) => r,
@@ -123,7 +122,10 @@ pub async fn scan_full(
     }
 
     // Prefer the first primary-key column as the keyset key (stable, fast).
-    let key_column = cols.iter().find(|c| c.is_primary_key).map(|c| c.name.clone());
+    let key_column = cols
+        .iter()
+        .find(|c| c.is_primary_key)
+        .map(|c| c.name.clone());
 
     let source = ScanSource {
         kind: ctx.kind,

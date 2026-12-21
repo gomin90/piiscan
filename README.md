@@ -110,6 +110,13 @@ cargo build -p piiscan-app  # GUI 빌드
 
 *Requires Rust stable and Node 20+. Build the CLI with `cargo build`; build the GUI frontend in `ui/` then run `cargo tauri dev` or `cargo build -p piiscan-app`.*
 
+### 릴리스
+
+- `v*` 태그 푸시 → GitHub Actions(`release.yml`)가 macOS/Ubuntu/Windows에서 Tauri
+  번들(app·dmg·msi·nsis·deb·rpm)을 빌드해 GitHub Release에 업로드한다.
+- CI(`ci.yml`): fmt/clippy/test/workspace 빌드 + UI type-check/build.
+- 버전 번호는 legacy Python 라인(v0.7.x, `legacy-py` 브랜치)을 계승한다 — CHANGELOG.md 참조.
+
 ---
 
 ## 데이터 디렉터리
@@ -144,6 +151,8 @@ ui/         Svelte 5 + TypeScript + Vite 프론트엔드
 ---
 
 ## 로드맵
+
+전체 경로(M0~M7), 갭 인벤토리, 브랜치/버전 전략: [docs/ROADMAP-v1.0.md](docs/ROADMAP-v1.0.md).
 
 ### v0.1 (완료)
 
@@ -182,6 +191,6 @@ ui/         Svelte 5 + TypeScript + Vite 프론트엔드
 
 ## 라이선스
 
-미정. 저장소의 LICENSE 파일을 참고하라 (legacy 버전은 Apache-2.0).
+MIT — [LICENSE](LICENSE) 파일 참고. (legacy Python 버전은 Apache-2.0이며 `legacy-py` 브랜치와 v0.3.0…v0.7.1 태그로 보존된다.)
 
-*License TBD — see the repository LICENSE file (legacy version was Apache-2.0).*
+*MIT — see the LICENSE file; the legacy Python version was Apache-2.0 and is preserved on the `legacy-py` branch and its tags.*

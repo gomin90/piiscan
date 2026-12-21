@@ -31,10 +31,7 @@ impl super::Detector for EmailDetector {
         let hinted = ctx.column_matches(hint_keywords(PiiType::EmailAddress));
         let trimmed = value.trim();
         let mut out = Vec::new();
-        if re.is_match(trimmed)
-            && trimmed.matches('@').count() == 1
-            && !trimmed.contains(' ')
-        {
+        if re.is_match(trimmed) && trimmed.matches('@').count() == 1 && !trimmed.contains(' ') {
             let conf = if hinted { 0.97 } else { 0.95 };
             out.push(mk(
                 PiiType::EmailAddress,
@@ -158,6 +155,8 @@ mod tests {
         assert!(f[0].confidence >= 0.9);
         let f2 = d.detect("01012345678", &CellContext::default());
         assert!(!f2.is_empty()); // no separators still matches kr_mobile
-        assert!(d.detect("12345678901", &CellContext::new("t", "seq")).is_empty());
+        assert!(d
+            .detect("12345678901", &CellContext::new("t", "seq"))
+            .is_empty());
     }
 }

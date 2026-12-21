@@ -38,16 +38,15 @@ pub fn mask_value(value: &str, pii: PiiType) -> String {
         // Card: industry-standard BIN display (first 4 / last 2).
         PiiType::CreditCardNumber if digits.len() >= 8 => {
             let mut out = String::new();
-            for (i, c) in t.chars().enumerate() {
-                let digit_idx = t[..i].chars().filter(|x| x.is_ascii_digit()).count();
-                if c.is_ascii_digit()
+            let mut digit_idx = 0usize;
+            for c in t.chars() {
+                let mask = c.is_ascii_digit()
                     && digit_idx >= 4
-                    && digit_idx < digits.len().saturating_sub(2)
-                {
-                    out.push('*');
-                } else {
-                    out.push(c);
+                    && digit_idx < digits.len().saturating_sub(2);
+                if c.is_ascii_digit() {
+                    digit_idx += 1;
                 }
+                out.push(if mask { '*' } else { c });
             }
             out
         }
@@ -67,7 +66,10 @@ pub fn mask_value(value: &str, pii: PiiType) -> String {
         // Name: keep the first character only.
         PiiType::FullName => {
             let head: String = t.chars().take(1).collect();
-            format!("{head}{}*", "*".repeat(t.chars().count().saturating_sub(1).min(3)))
+            format!(
+                "{head}{}*",
+                "*".repeat(t.chars().count().saturating_sub(1).min(3))
+            )
         }
         // Address: keep the leading region tokens, truncate the detail.
         PiiType::StreetAddress => {
@@ -88,9 +90,8 @@ pub fn redact_for_log(text: &str) -> String {
         regex::Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}").unwrap()
     });
     let longnum = LONGNUM.get_or_init(|| regex::Regex::new(r"\d[\d\- ]{7,}\d").unwrap());
-    let phone = PHONE.get_or_init(|| {
-        regex::Regex::new(r"(?:\+82|0\d{2,3})[-.) ]?\d{3,4}[-.) ]?\d{4}").unwrap()
-    });
+    let phone = PHONE
+        .get_or_init(|| regex::Regex::new(r"(?:\+82|0\d{2,3})[-.) ]?\d{3,4}[-.) ]?\d{4}").unwrap());
     let s = email.replace_all(text, "[EMAIL]").into_owned();
     let s = phone.replace_all(&s, "[PHONE]").into_owned();
     longnum.replace_all(&s, "[NUM]").into_owned()

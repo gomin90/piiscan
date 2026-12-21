@@ -14,10 +14,44 @@ fn mk(pii: PiiType, confidence: f64, detail: &str, span: Option<(usize, usize)>)
 
 /// Common Korean words that look like 2–4 syllable names but are not.
 const NAME_BLOCKLIST: &[&str] = &[
-    "카드", "주소", "전화", "이메일", "성별", "직업", "회사", "상품", "금액", "수량", "날짜",
-    "시간", "가격", "번호", "이름", "주소지", "지역", "국가", "통화", "은행", "지점", "계좌",
-    "전체", "부분", "합계", "결제", "승인", "취소", "환불", "배송", "고유", "유형", "분류",
-    "상태", "진행", "완료", "대기", "거부",
+    "카드",
+    "주소",
+    "전화",
+    "이메일",
+    "성별",
+    "직업",
+    "회사",
+    "상품",
+    "금액",
+    "수량",
+    "날짜",
+    "시간",
+    "가격",
+    "번호",
+    "이름",
+    "주소지",
+    "지역",
+    "국가",
+    "통화",
+    "은행",
+    "지점",
+    "계좌",
+    "전체",
+    "부분",
+    "합계",
+    "결제",
+    "승인",
+    "취소",
+    "환불",
+    "배송",
+    "고유",
+    "유형",
+    "분류",
+    "상태",
+    "진행",
+    "완료",
+    "대기",
+    "거부",
 ];
 
 /// Full names: Hangul 2–4 syllables (with blocklist) or Latin "First Last".
@@ -96,8 +130,7 @@ impl super::Detector for AddressDetector {
         let road =
             ROAD.get_or_init(|| regex::Regex::new(r"[가-힣0-9]{2,}(로|길)\s?\d{1,4}").unwrap());
         static LOT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-        let lot =
-            LOT.get_or_init(|| regex::Regex::new(r"[가-힣]+[가-힣0-9]*\s?\d+-?\d+").unwrap());
+        let lot = LOT.get_or_init(|| regex::Regex::new(r"[가-힣]+[가-힣0-9]*\s?\d+-?\d+").unwrap());
         static DETAIL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
         let detail = DETAIL.get_or_init(|| {
             regex::Regex::new(r"(아파트|빌라|연립|오피스텔|동|호|층|번지|길|로)").unwrap()
@@ -156,18 +189,12 @@ impl super::Detector for DobDetector {
 
         static FULL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
         let full = FULL.get_or_init(|| {
-            regex::Regex::new(
-                r"(19|20)\d{2}[-./年]?(0[1-9]|1[0-2])[-./月]?(0[1-9]|[12]\d|3[01])",
-            )
-            .unwrap()
+            regex::Regex::new(r"(19|20)\d{2}[-./年]?(0[1-9]|1[0-2])[-./月]?(0[1-9]|[12]\d|3[01])")
+                .unwrap()
         });
         // Look-around replacement: reject matches adjacent to other digits.
         if let Some(m) = bounded_find(full, trimmed, |c| c.is_ascii_digit()) {
-            let digits: String = m
-                .as_str()
-                .chars()
-                .filter(|c| c.is_ascii_digit())
-                .collect();
+            let digits: String = m.as_str().chars().filter(|c| c.is_ascii_digit()).collect();
             if let Ok((y, mo, d)) = parse_ymd(&digits) {
                 if valid_ymd(y, mo, d) && (1900..=2030).contains(&y) {
                     let conf = if hinted { 0.92 } else { 0.8 };
@@ -184,10 +211,7 @@ impl super::Detector for DobDetector {
 
         static SHORT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
         let short = SHORT.get_or_init(|| {
-            regex::Regex::new(
-                r"\d{2}[-./](0[1-9]|1[0-2])[-./](0[1-9]|[12]\d|3[01])",
-            )
-            .unwrap()
+            regex::Regex::new(r"\d{2}[-./](0[1-9]|1[0-2])[-./](0[1-9]|[12]\d|3[01])").unwrap()
         });
         if let Some(m) = bounded_find(short, trimmed, |c| c.is_ascii_digit()) {
             let conf = if hinted { 0.8 } else { 0.55 };
@@ -202,10 +226,7 @@ impl super::Detector for DobDetector {
 
         static BARE8: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
         let bare8 = BARE8.get_or_init(|| {
-            regex::Regex::new(
-                r"^(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$",
-            )
-            .unwrap()
+            regex::Regex::new(r"^(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$").unwrap()
         });
         if bare8.is_match(trimmed) {
             if let Ok((y, mo, d)) = parse_ymd(trimmed) {
