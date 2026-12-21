@@ -114,6 +114,8 @@ cargo build -p piiscan-app  # GUI 빌드
 
 - `v*` 태그 푸시 → GitHub Actions(`release.yml`)가 macOS/Ubuntu/Windows에서 Tauri
   번들(app·dmg·msi·nsis·deb·rpm)을 빌드해 GitHub Release에 업로드한다.
+  (로컬 `cargo tauri build` 사용 시에도 `ui/dist`가 사전에 빌드되어 있어야 한다 —
+  CI는 이를 별도 스텝으로 수행한다.)
 - CI(`ci.yml`): fmt/clippy/test/workspace 빌드 + UI type-check/build.
 - 버전 번호는 legacy Python 라인(v0.7.x, `legacy-py` 브랜치)을 계승한다 — CHANGELOG.md 참조.
 
