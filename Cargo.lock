@@ -3227,7 +3227,7 @@ dependencies = [
 
 [[package]]
 name = "piiscan-app"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3247,7 +3247,7 @@ dependencies = [
 
 [[package]]
 name = "piiscan-cli"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3261,7 +3261,7 @@ dependencies = [
 
 [[package]]
 name = "piiscan-core"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "chrono",

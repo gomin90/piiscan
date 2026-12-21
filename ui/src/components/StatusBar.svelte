@@ -2,6 +2,9 @@
 import { store } from '../lib/store.svelte';
 import { t } from '../lib/i18n';
 import Icon from './Icon.svelte';
+// Build-time version (ui/package.json); kept in lockstep with the Cargo
+// workspace + tauri.conf versions at bump time.
+import { version } from '../../package.json';
 
 const p = $derived(store.progress);
 const progressText = $derived(
@@ -33,6 +36,6 @@ const progressText = $derived(
       <Icon name="search" size={12} /> {p.rows_scanned} rows / {p.findings_total} hits
     </span>
   {/if}
-  <span class="status-item">{t(store.lang, 'version')}: 0.8.0</span>
+  <span class="status-item">{t(store.lang, 'version')}: {version}</span>
   <span class="status-item">{store.lang.toUpperCase()}</span>
 </footer>

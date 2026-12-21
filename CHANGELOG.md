@@ -4,6 +4,32 @@ All notable changes to this project are documented in this file.
 Version line inherited from the legacy Python piiscan (v0.7.x, preserved on the
 `legacy-py` branch and its tags); the Rust rewrite picks up at 0.8.0.
 
+## [0.8.1] - 2026-12-21
+
+### Added
+- HF search-result downloads: `models_hf_files` + `models_download_repo`
+  commands and an in-view file picker (size-sorted checkboxes, NER/Judge kind,
+  progress via `piiscan://model-download`). Arbitrary-repo installs moved from
+  "planned for v0.2" to shipped.
+- Browser dev fallback IPC (`ui/src/lib/dev-mock.ts`) so every view is
+  clickable outside the Tauri shell, with a visible "mock data" status-bar
+  indicator; release guard: `npm run build` runs `check:no-mock` and fails if
+  any mock code or fixture leaks into `dist/`.
+
+### Changed
+- Models view reorganized into in-view tabs (catalog / installed / HF search)
+  with live counts — sections no longer hide below the fold.
+- VS Code Dark+ fidelity pass across the shell: inline-SVG icon set replaces
+  emoji, sidebar sections with action icons, breadcrumb bar, tab/panel/
+  status-bar chrome, watermark empty state, Dark+ control styling; brighter
+  scrollbar thumbs for scroll discoverability.
+- IPC types allow `null` for serde `Option` fields (ConnectionConfig,
+  Settings, AiStatus) to match Tauri serialization.
+
+### Fixed
+- `/mock` dev middleware no longer hijacks Vite JSON module imports.
+- Status-bar version no longer hardcoded (reads package.json at build time).
+
 ## [0.8.0] - 2026-12-21
 
 ### Changed
