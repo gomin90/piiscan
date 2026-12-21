@@ -87,18 +87,29 @@ impl TableReader {
         &self.source.columns
     }
 
-    fn build_sql(&self, limit: i64) -> Result<String> {
-        let cols: Vec<String> = self
-            .source
+    /// Quoted, text-cast select list shared by both pagination strategies.
+    /// The cast is required: the sqlx `Any` driver aborts row decoding on
+    /// declared types it cannot map (e.g. SQLite DATETIME/TIMESTAMP →
+    /// `Error::ColumnDecode`). Analysis consumes text regardless
+    /// ([`crate::db::stream::cell_to_string` stringifies every value]).
+    fn select_cols(&self) -> String {
+        self.source
             .columns
             .iter()
-            .map(|c| self.source.kind.quote_ident(&c.name))
-            .collect();
-        if cols.is_empty() {
+            .map(|c| {
+                let q = self.source.kind.quote_ident(&c.name);
+                format!("{} AS {}", self.source.kind.cast_text(&q), q)
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn build_sql(&self, limit: i64) -> Result<String> {
+        if self.source.columns.is_empty() {
             bail!("table has no columns");
         }
+        let col_sql = self.select_cols();
         let qname = qualified_name(self.source.kind, &self.source.schema, &self.source.table);
-        let col_sql = cols.join(", ");
         if let Some(key) = &self.source.key_column {
             self.source.kind.validate_ident(key)?;
             if !self.source.columns.iter().any(|c| &c.name == key) {
@@ -118,19 +129,13 @@ impl TableReader {
 
     /// First keyset batch: no lower bound (NULL keys are naturally skipped).
     fn build_first_sql(&self) -> Result<String> {
-        let cols: Vec<String> = self
-            .source
-            .columns
-            .iter()
-            .map(|c| self.source.kind.quote_ident(&c.name))
-            .collect();
+        let col_sql = self.select_cols();
         let qname = qualified_name(self.source.kind, &self.source.schema, &self.source.table);
         let key = self.source.key_column.as_deref().unwrap_or("");
         self.source.kind.validate_ident(key)?;
         let kq = self.source.kind.quote_ident(key);
         Ok(format!(
-            "SELECT {} FROM {qname} WHERE {kq} IS NOT NULL ORDER BY {kq} ASC LIMIT $1",
-            cols.join(", ")
+            "SELECT {col_sql} FROM {qname} WHERE {kq} IS NOT NULL ORDER BY {kq} ASC LIMIT $1"
         ))
     }
 

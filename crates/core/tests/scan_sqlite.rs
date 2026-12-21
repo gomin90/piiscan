@@ -129,3 +129,102 @@ async fn sqlite_end_to_end_full_and_meta_scan() {
     );
     assert_eq!(t2.rows_scanned, 0, "meta mode must not read rows");
 }
+
+/// Regression: tables with declared DATETIME/TIMESTAMP columns must scan
+/// cleanly. The sqlx `Any` driver cannot decode those declared types
+/// (`Error::ColumnDecode` aborts row decoding), so the streaming SELECT casts
+/// every column to text. 7 rows with batch_size 3 also exercise the keyset
+/// pagination path across multiple batches.
+#[tokio::test]
+async fn sqlite_full_scan_with_datetime_columns_and_batches() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("t.db");
+    let mut cfg = ConnectionConfig::new("t", DbKind::Sqlite);
+    cfg.sqlite_path = Some(db_path.to_str().expect("utf8 path").to_string());
+    std::fs::write(&db_path, b"").expect("pre-create db file");
+    let pool = PoolCache::new().pool(&cfg).await.expect("pool");
+
+    sqlx::query(
+        "CREATE TABLE orders (
+            id INTEGER PRIMARY KEY,
+            customer_email TEXT,
+            created_at DATETIME,
+            updated_at TIMESTAMP
+         )",
+    )
+    .execute(&pool)
+    .await
+    .expect("create table");
+
+    for i in 0..7i64 {
+        sqlx::query(
+            "INSERT INTO orders (id, customer_email, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4)",
+        )
+        .bind(i)
+        .bind(format!("user{i}@example.com"))
+        .bind(format!("2026-01-0{} 10:00:00", i + 1))
+        .bind(format!("2026-02-0{} 11:00:00", i + 1))
+        .execute(&pool)
+        .await
+        .expect("insert");
+    }
+
+    let paths = AppPaths {
+        data_dir: dir.path().join("data"),
+    };
+    paths.ensure_dirs().expect("dirs");
+
+    let models = ModelManager::new(&paths);
+    let ctx = Arc::new(ScanContext {
+        pool,
+        kind: DbKind::Sqlite,
+        engine: Arc::new(RuleEngine::new()),
+        ai: Arc::new(AiEngine::new(&Settings::default(), &models, &paths)),
+        _models: Arc::new(models),
+        options: ScanOptions {
+            mode: ScanMode::Full,
+            tables: Vec::new(),
+            batch_size: 3, // < 7 rows → forces keyset re-fetches
+            max_rows: 0,
+            sample_rate: 1.0,
+            ai_review: false,
+            include_clean: false,
+        },
+        label: "test-sqlite-datetime".into(),
+    });
+
+    let result = run_scan_once(ctx).await;
+    assert!(
+        matches!(result.summary.status, ScanStatus::Done),
+        "status {:?}, tables: {:?}",
+        result.summary.status,
+        result
+            .tables
+            .iter()
+            .map(|t| (t.table.clone(), t.error.clone()))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(result.summary.rows_scanned, 7, "all rows across batches");
+    let t = result
+        .tables
+        .iter()
+        .find(|t| t.table == "orders")
+        .expect("orders table result");
+    assert!(t.error.is_none(), "table error: {:?}", t.error);
+    let types: Vec<PiiType> = t.findings.iter().map(|f| f.finding.pii_type).collect();
+    assert!(
+        types.contains(&PiiType::EmailAddress),
+        "Email missing: {types:?}"
+    );
+    // All 7 emails must be found → keyset batches did not skip or duplicate rows.
+    assert_eq!(
+        t.findings
+            .iter()
+            .filter(|f| f.finding.pii_type == PiiType::EmailAddress)
+            .count(),
+        7,
+        "one email finding per row: {:?}",
+        t.findings.iter().map(|f| f.row_no).collect::<Vec<_>>()
+    );
+}

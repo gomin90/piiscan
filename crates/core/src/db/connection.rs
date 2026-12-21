@@ -64,6 +64,20 @@ impl DbKind {
         }
     }
 
+    /// Wrap a quoted column reference in a text cast so every value decodes
+    /// through the sqlx `Any` driver. Declared types like SQLite
+    /// `DATETIME`/`TIMESTAMP` have no `Any` mapping and abort row decoding
+    /// (`Error::ColumnDecode`). The rule engine consumes text anyway —
+    /// `cell_to_string` stringifies every value — so this changes the
+    /// representation, not the analysis semantics. MySQL has no `TEXT` cast
+    /// target; `CHAR` is its text type.
+    pub fn cast_text(self, col_sql: &str) -> String {
+        match self {
+            DbKind::Mysql => format!("CAST({col_sql} AS CHAR)"),
+            _ => format!("CAST({col_sql} AS TEXT)"),
+        }
+    }
+
     /// Reject identifiers containing quotes/control characters (defensive;
     /// identifiers normally come from the DB catalog itself).
     pub fn validate_ident(self, id: &str) -> Result<()> {

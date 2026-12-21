@@ -149,7 +149,7 @@ pub async fn scan_full(
             Ok(b) => b,
             Err(e) => {
                 return ScanTableResult {
-                    error: Some(format!("stream: {e}")),
+                    error: Some(format!("stream: {e:#}")),
                     rows_scanned,
                     columns_scanned: cols.len(),
                     findings,
