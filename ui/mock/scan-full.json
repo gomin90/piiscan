@@ -1,0 +1,776 @@
+{
+  "summary": {
+    "run_id": "run-1797836926686",
+    "connection_label": "demo-sqlite [SQLite] /tmp/piiscan-demo/demo.db",
+    "mode": "full",
+    "status": "done",
+    "started_at": "2026-12-21T07:08:46Z",
+    "finished_at": "2026-12-21T07:08:46Z",
+    "tables_total": 2,
+    "tables_done": 2,
+    "rows_scanned": 7,
+    "findings_total": 49,
+    "duration_ms": 43,
+    "ai_review_applied": false,
+    "ai_notes": []
+  },
+  "tables": [
+    {
+      "schema": "main",
+      "table": "audit_logs",
+      "rows_scanned": 2,
+      "columns_scanned": 5,
+      "findings": [
+        {
+          "row_no": 1,
+          "row_key": "1",
+          "column": "operator_email",
+          "finding": {
+            "pii_type": "email_address",
+            "confidence": 0.97,
+            "source": "rule",
+            "detail": "full_match",
+            "span": [
+              0,
+              17
+            ]
+          }
+        },
+        {
+          "row_no": 1,
+          "row_key": "1",
+          "column": "api_key",
+          "finding": {
+            "pii_type": "secret_credential",
+            "confidence": 0.98,
+            "source": "rule",
+            "detail": "aws_access_key",
+            "span": [
+              0,
+              20
+            ]
+          }
+        },
+        {
+          "row_no": 2,
+          "row_key": "2",
+          "column": "operator_email",
+          "finding": {
+            "pii_type": "email_address",
+            "confidence": 0.97,
+            "source": "rule",
+            "detail": "full_match",
+            "span": [
+              0,
+              15
+            ]
+          }
+        },
+        {
+          "row_no": 2,
+          "row_key": "2",
+          "column": "client_ip",
+          "finding": {
+            "pii_type": "date_of_birth",
+            "confidence": 0.55,
+            "source": "rule",
+            "detail": "short_date",
+            "span": [
+              0,
+              8
+            ]
+          }
+        }
+      ],
+      "meta_risks": [],
+      "error": null,
+      "duration_ms": 35
+    },
+    {
+      "schema": "main",
+      "table": "customers",
+      "rows_scanned": 5,
+      "columns_scanned": 8,
+      "findings": [
+        {
+          "row_no": 1,
+          "row_key": "1",
+          "column": "name",
+          "finding": {
+            "pii_type": "full_name",
+            "confidence": 0.85,
+            "source": "rule",
+            "detail": "hangul_name+column_hint",
+            "span": [
+              0,
+              9
+            ]
+          }
+        },
+        {
+          "row_no": 1,
+          "row_key": "1",
+          "column": "rrn",
+          "finding": {
+            "pii_type": "bank_account_number",
+            "confidence": 0.45,
+            "source": "rule",
+            "detail": "shape",
+            "span": [
+              0,
+              14
+            ]
+          }
+        },
+        {
+          "row_no": 1,
+          "row_key": "1",
+          "column": "email",
+          "finding": {
+            "pii_type": "email_address",
+            "confidence": 0.97,
+            "source": "rule",
+            "detail": "full_match",
+            "span": [
+              0,
+              21
+            ]
+          }
+        },
+        {
+          "row_no": 1,
+          "row_key": "1",
+          "column": "phone",
+          "finding": {
+            "pii_type": "phone_number",
+            "confidence": 0.9500000000000001,
+            "source": "rule",
+            "detail": "kr_mobile+column_hint",
+            "span": [
+              0,
+              13
+            ]
+          }
+        },
+        {
+          "row_no": 1,
+          "row_key": "1",
+          "column": "phone",
+          "finding": {
+            "pii_type": "bank_account_number",
+            "confidence": 0.45,
+            "source": "rule",
+            "detail": "shape",
+            "span": [
+              0,
+              13
+            ]
+          }
+        },
+        {
+          "row_no": 1,
+          "row_key": "1",
+          "column": "address",
+          "finding": {
+            "pii_type": "street_address",
+            "confidence": 0.95,
+            "source": "rule",
+            "detail": "region+road_name+number+lot_number+detail_token+column_hint",
+            "span": [
+              0,
+              42
+            ]
+          }
+        },
+        {
+          "row_no": 1,
+          "row_key": "1",
+          "column": "signup_at",
+          "finding": {
+            "pii_type": "date_of_birth",
+            "confidence": 0.8,
+            "source": "rule",
+            "detail": "full_date",
+            "span": [
+              0,
+              10
+            ]
+          }
+        },
+        {
+          "row_no": 1,
+          "row_key": "1",
+          "column": "signup_at",
+          "finding": {
+            "pii_type": "bank_account_number",
+            "confidence": 0.45,
+            "source": "rule",
+            "detail": "shape",
+            "span": [
+              0,
+              13
+            ]
+          }
+        },
+        {
+          "row_no": 2,
+          "row_key": "2",
+          "column": "name",
+          "finding": {
+            "pii_type": "full_name",
+            "confidence": 0.85,
+            "source": "rule",
+            "detail": "hangul_name+column_hint",
+            "span": [
+              0,
+              9
+            ]
+          }
+        },
+        {
+          "row_no": 2,
+          "row_key": "2",
+          "column": "rrn",
+          "finding": {
+            "pii_type": "srn",
+            "confidence": 0.95,
+            "source": "rule",
+            "detail": "checksum_ok+date_ok",
+            "span": [
+              0,
+              14
+            ]
+          }
+        },
+        {
+          "row_no": 2,
+          "row_key": "2",
+          "column": "rrn",
+          "finding": {
+            "pii_type": "bank_account_number",
+            "confidence": 0.45,
+            "source": "rule",
+            "detail": "shape",
+            "span": [
+              0,
+              14
+            ]
+          }
+        },
+        {
+          "row_no": 2,
+          "row_key": "2",
+          "column": "email",
+          "finding": {
+            "pii_type": "email_address",
+            "confidence": 0.97,
+            "source": "rule",
+            "detail": "full_match",
+            "span": [
+              0,
+              18
+            ]
+          }
+        },
+        {
+          "row_no": 2,
+          "row_key": "2",
+          "column": "phone",
+          "finding": {
+            "pii_type": "phone_number",
+            "confidence": 0.9500000000000001,
+            "source": "rule",
+            "detail": "kr_mobile+column_hint",
+            "span": [
+              0,
+              13
+            ]
+          }
+        },
+        {
+          "row_no": 2,
+          "row_key": "2",
+          "column": "phone",
+          "finding": {
+            "pii_type": "bank_account_number",
+            "confidence": 0.45,
+            "source": "rule",
+            "detail": "shape",
+            "span": [
+              0,
+              13
+            ]
+          }
+        },
+        {
+          "row_no": 2,
+          "row_key": "2",
+          "column": "address",
+          "finding": {
+            "pii_type": "street_address",
+            "confidence": 0.95,
+            "source": "rule",
+            "detail": "region+road_name+number+lot_number+detail_token+column_hint",
+            "span": [
+              0,
+              43
+            ]
+          }
+        },
+        {
+          "row_no": 2,
+          "row_key": "2",
+          "column": "signup_at",
+          "finding": {
+            "pii_type": "date_of_birth",
+            "confidence": 0.8,
+            "source": "rule",
+            "detail": "full_date",
+            "span": [
+              0,
+              10
+            ]
+          }
+        },
+        {
+          "row_no": 2,
+          "row_key": "2",
+          "column": "signup_at",
+          "finding": {
+            "pii_type": "bank_account_number",
+            "confidence": 0.45,
+            "source": "rule",
+            "detail": "shape",
+            "span": [
+              0,
+              13
+            ]
+          }
+        },
+        {
+          "row_no": 3,
+          "row_key": "3",
+          "column": "name",
+          "finding": {
+            "pii_type": "full_name",
+            "confidence": 0.85,
+            "source": "rule",
+            "detail": "hangul_name+column_hint",
+            "span": [
+              0,
+              9
+            ]
+          }
+        },
+        {
+          "row_no": 3,
+          "row_key": "3",
+          "column": "rrn",
+          "finding": {
+            "pii_type": "bank_account_number",
+            "confidence": 0.45,
+            "source": "rule",
+            "detail": "shape",
+            "span": [
+              0,
+              14
+            ]
+          }
+        },
+        {
+          "row_no": 3,
+          "row_key": "3",
+          "column": "email",
+          "finding": {
+            "pii_type": "email_address",
+            "confidence": 0.97,
+            "source": "rule",
+            "detail": "full_match",
+            "span": [
+              0,
+              18
+            ]
+          }
+        },
+        {
+          "row_no": 3,
+          "row_key": "3",
+          "column": "phone",
+          "finding": {
+            "pii_type": "phone_number",
+            "confidence": 0.9500000000000001,
+            "source": "rule",
+            "detail": "kr_mobile+column_hint",
+            "span": [
+              0,
+              13
+            ]
+          }
+        },
+        {
+          "row_no": 3,
+          "row_key": "3",
+          "column": "phone",
+          "finding": {
+            "pii_type": "bank_account_number",
+            "confidence": 0.45,
+            "source": "rule",
+            "detail": "shape",
+            "span": [
+              0,
+              13
+            ]
+          }
+        },
+        {
+          "row_no": 3,
+          "row_key": "3",
+          "column": "card_no",
+          "finding": {
+            "pii_type": "credit_card_number",
+            "confidence": 0.99,
+            "source": "rule",
+            "detail": "luhn_ok+prefix_0.97+column_hint",
+            "span": [
+              0,
+              19
+            ]
+          }
+        },
+        {
+          "row_no": 3,
+          "row_key": "3",
+          "column": "address",
+          "finding": {
+            "pii_type": "street_address",
+            "confidence": 0.95,
+            "source": "rule",
+            "detail": "region+road_name+number+lot_number+detail_token+column_hint",
+            "span": [
+              0,
+              44
+            ]
+          }
+        },
+        {
+          "row_no": 3,
+          "row_key": "3",
+          "column": "signup_at",
+          "finding": {
+            "pii_type": "date_of_birth",
+            "confidence": 0.8,
+            "source": "rule",
+            "detail": "full_date",
+            "span": [
+              0,
+              10
+            ]
+          }
+        },
+        {
+          "row_no": 3,
+          "row_key": "3",
+          "column": "signup_at",
+          "finding": {
+            "pii_type": "bank_account_number",
+            "confidence": 0.45,
+            "source": "rule",
+            "detail": "shape",
+            "span": [
+              0,
+              13
+            ]
+          }
+        },
+        {
+          "row_no": 4,
+          "row_key": "4",
+          "column": "name",
+          "finding": {
+            "pii_type": "full_name",
+            "confidence": 0.85,
+            "source": "rule",
+            "detail": "hangul_name+column_hint",
+            "span": [
+              0,
+              9
+            ]
+          }
+        },
+        {
+          "row_no": 4,
+          "row_key": "4",
+          "column": "rrn",
+          "finding": {
+            "pii_type": "bank_account_number",
+            "confidence": 0.45,
+            "source": "rule",
+            "detail": "shape",
+            "span": [
+              0,
+              14
+            ]
+          }
+        },
+        {
+          "row_no": 4,
+          "row_key": "4",
+          "column": "email",
+          "finding": {
+            "pii_type": "email_address",
+            "confidence": 0.97,
+            "source": "rule",
+            "detail": "full_match",
+            "span": [
+              0,
+              17
+            ]
+          }
+        },
+        {
+          "row_no": 4,
+          "row_key": "4",
+          "column": "phone",
+          "finding": {
+            "pii_type": "phone_number",
+            "confidence": 0.93,
+            "source": "rule",
+            "detail": "kr_seoul+column_hint",
+            "span": [
+              0,
+              11
+            ]
+          }
+        },
+        {
+          "row_no": 4,
+          "row_key": "4",
+          "column": "card_no",
+          "finding": {
+            "pii_type": "credit_card_number",
+            "confidence": 0.99,
+            "source": "rule",
+            "detail": "luhn_ok+prefix_0.97+column_hint",
+            "span": [
+              0,
+              15
+            ]
+          }
+        },
+        {
+          "row_no": 4,
+          "row_key": "4",
+          "column": "card_no",
+          "finding": {
+            "pii_type": "device_identifier",
+            "confidence": 0.95,
+            "source": "rule",
+            "detail": "imei15_luhn_ok",
+            "span": [
+              0,
+              15
+            ]
+          }
+        },
+        {
+          "row_no": 4,
+          "row_key": "4",
+          "column": "address",
+          "finding": {
+            "pii_type": "street_address",
+            "confidence": 0.95,
+            "source": "rule",
+            "detail": "region+road_name+number+lot_number+detail_token+column_hint",
+            "span": [
+              0,
+              41
+            ]
+          }
+        },
+        {
+          "row_no": 4,
+          "row_key": "4",
+          "column": "signup_at",
+          "finding": {
+            "pii_type": "date_of_birth",
+            "confidence": 0.8,
+            "source": "rule",
+            "detail": "full_date",
+            "span": [
+              0,
+              10
+            ]
+          }
+        },
+        {
+          "row_no": 4,
+          "row_key": "4",
+          "column": "signup_at",
+          "finding": {
+            "pii_type": "bank_account_number",
+            "confidence": 0.45,
+            "source": "rule",
+            "detail": "shape",
+            "span": [
+              0,
+              13
+            ]
+          }
+        },
+        {
+          "row_no": 5,
+          "row_key": "5",
+          "column": "name",
+          "finding": {
+            "pii_type": "full_name",
+            "confidence": 0.85,
+            "source": "rule",
+            "detail": "hangul_name+column_hint",
+            "span": [
+              0,
+              9
+            ]
+          }
+        },
+        {
+          "row_no": 5,
+          "row_key": "5",
+          "column": "rrn",
+          "finding": {
+            "pii_type": "srn",
+            "confidence": 0.95,
+            "source": "rule",
+            "detail": "checksum_ok+date_ok",
+            "span": [
+              0,
+              14
+            ]
+          }
+        },
+        {
+          "row_no": 5,
+          "row_key": "5",
+          "column": "rrn",
+          "finding": {
+            "pii_type": "bank_account_number",
+            "confidence": 0.45,
+            "source": "rule",
+            "detail": "shape",
+            "span": [
+              0,
+              14
+            ]
+          }
+        },
+        {
+          "row_no": 5,
+          "row_key": "5",
+          "column": "email",
+          "finding": {
+            "pii_type": "email_address",
+            "confidence": 0.97,
+            "source": "rule",
+            "detail": "full_match",
+            "span": [
+              0,
+              18
+            ]
+          }
+        },
+        {
+          "row_no": 5,
+          "row_key": "5",
+          "column": "phone",
+          "finding": {
+            "pii_type": "phone_number",
+            "confidence": 0.9500000000000001,
+            "source": "rule",
+            "detail": "kr_mobile+column_hint",
+            "span": [
+              0,
+              13
+            ]
+          }
+        },
+        {
+          "row_no": 5,
+          "row_key": "5",
+          "column": "phone",
+          "finding": {
+            "pii_type": "bank_account_number",
+            "confidence": 0.45,
+            "source": "rule",
+            "detail": "shape",
+            "span": [
+              0,
+              13
+            ]
+          }
+        },
+        {
+          "row_no": 5,
+          "row_key": "5",
+          "column": "card_no",
+          "finding": {
+            "pii_type": "credit_card_number",
+            "confidence": 0.97,
+            "source": "rule",
+            "detail": "luhn_ok+prefix_0.95+column_hint",
+            "span": [
+              0,
+              16
+            ]
+          }
+        },
+        {
+          "row_no": 5,
+          "row_key": "5",
+          "column": "address",
+          "finding": {
+            "pii_type": "street_address",
+            "confidence": 0.95,
+            "source": "rule",
+            "detail": "region+road_name+number+lot_number+detail_token+column_hint",
+            "span": [
+              0,
+              47
+            ]
+          }
+        },
+        {
+          "row_no": 5,
+          "row_key": "5",
+          "column": "signup_at",
+          "finding": {
+            "pii_type": "date_of_birth",
+            "confidence": 0.8,
+            "source": "rule",
+            "detail": "full_date",
+            "span": [
+              0,
+              10
+            ]
+          }
+        },
+        {
+          "row_no": 5,
+          "row_key": "5",
+          "column": "signup_at",
+          "finding": {
+            "pii_type": "bank_account_number",
+            "confidence": 0.45,
+            "source": "rule",
+            "detail": "shape",
+            "span": [
+              0,
+              13
+            ]
+          }
+        }
+      ],
+      "meta_risks": [],
+      "error": null,
+      "duration_ms": 7
+    }
+  ]
+}

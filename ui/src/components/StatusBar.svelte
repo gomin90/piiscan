@@ -1,6 +1,7 @@
 <script lang="ts">
 import { store } from '../lib/store.svelte';
 import { t } from '../lib/i18n';
+import Icon from './Icon.svelte';
 
 const p = $derived(store.progress);
 const progressText = $derived(
@@ -10,12 +11,23 @@ const progressText = $derived(
 
 <footer class="statusbar">
   {#if store.statusMessage}
-    <span class="msg-{store.statusMessage.kind}">{store.statusMessage.text}</span>
+    <span class="status-item msg-{store.statusMessage.kind}">
+      <Icon
+        name={store.statusMessage.kind === 'info' ? 'info' : store.statusMessage.kind === 'ok' ? 'check' : 'warning'}
+        size={12}
+      />
+      {store.statusMessage.text}
+    </span>
   {/if}
   {#if p && store.scanning}
-    <span class="mono">{progressText}</span>
+    <span class="status-item mono">{progressText}</span>
   {/if}
   <span class="spacer"></span>
-  <span>{t(store.lang, 'version')}: 0.1.0</span>
-  <span>{store.lang.toUpperCase()}</span>
+  {#if p}
+    <span class="status-item mono">
+      <Icon name="search" size={12} /> {p.rows_scanned} rows / {p.findings_total} hits
+    </span>
+  {/if}
+  <span class="status-item">{t(store.lang, 'version')}: 0.8.0</span>
+  <span class="status-item">{store.lang.toUpperCase()}</span>
 </footer>

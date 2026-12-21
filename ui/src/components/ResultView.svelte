@@ -2,6 +2,7 @@
 import { store } from '../lib/store.svelte';
 import { t } from '../lib/i18n';
 import Badge from './Badge.svelte';
+import Icon from './Icon.svelte';
 import type { ScanResult, ScanStatus } from '../lib/types';
 
 let { result }: { result: ScanResult | null | undefined } = $props();
@@ -31,7 +32,7 @@ function fmtDur(ms: number): string {
   {#if !result || !s}
     <div class="empty-hint">{t(store.lang, 'no_results')}</div>
   {:else}
-    <h2 style="margin-top:0">{t(store.lang, 'results')} · <span class="mono dim">{s.run_id}</span></h2>
+    <h2 class="view-title">{t(store.lang, 'results')} · <span class="mono dim">{s.run_id}</span></h2>
 
     <div class="summary-grid">
       <div class="summary-card">
@@ -81,7 +82,7 @@ function fmtDur(ms: number): string {
         </summary>
         <div class="acc-body">
           {#if tbl.error}
-            <div class="error-box">⚠ {tbl.error}</div>
+            <div class="error-box"><Icon name="warning" size={12} /> {tbl.error}</div>
           {/if}
           {#if tbl.findings.length > 0}
             {#each tbl.findings as f}
@@ -103,7 +104,7 @@ function fmtDur(ms: number): string {
             {/each}
           {/if}
           {#if tbl.findings.length === 0 && tbl.meta_risks.length === 0 && !tbl.error}
-            <div class="dim">✓ clean</div>
+            <div class="dim"><Icon name="check" size={12} /> clean</div>
           {/if}
         </div>
       </details>

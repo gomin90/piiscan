@@ -1,0 +1,14 @@
+[
+  {
+    "id": "25637c58-502d-41be-899c-50d5bbc50ab2",
+    "name": "demo-sqlite",
+    "kind": "sqlite",
+    "host": null,
+    "port": null,
+    "username": null,
+    "password": null,
+    "database": null,
+    "sqlite_path": "/tmp/piiscan-demo/demo.db",
+    "created_at": "epoch:1797836546"
+  }
+]

@@ -98,6 +98,11 @@ const dict: Record<string, Entry> = {
   active_judge: { ko: '활성 판정 모델', en: 'Active judge model' },
   active_ner: { ko: '활성 NER 모델', en: 'Active NER model' },
   none_selected: { ko: '(없음)', en: '(none)' },
+  collapse_all: { ko: '모두 접기', en: 'Collapse all' },
+  wm_sub: { ko: '데이터베이스 프라이버시 스캐너', en: 'Privacy scanner for databases' },
+  wm_hint_targets: { ko: '트리에서 테이블을 체크해 스캔 대상을 선택하세요', en: 'Check tables in the tree to pick scan targets' },
+  wm_hint_scan: { ko: '스캔 탭에서 옵션을 조정하고 스캔을 시작하세요', en: 'Adjust options in Scan and start a run' },
+  wm_hint_output: { ko: '출력 패널에서 스캔 로그를 확인하세요', en: 'Watch scan logs in the Output panel' },
 };
 
 export function t(lang: Lang, key: string): string {

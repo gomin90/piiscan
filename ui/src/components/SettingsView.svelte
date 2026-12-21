@@ -32,7 +32,7 @@ function num(v: string): number {
 </script>
 
 <div>
-  <h2 style="margin-top:0">{t(store.lang, 'settings')}</h2>
+  <h2 class="view-title">{t(store.lang, 'settings')}</h2>
 
   {#if !draft}
     <div class="dim">…</div>

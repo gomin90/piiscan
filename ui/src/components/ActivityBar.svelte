@@ -1,13 +1,14 @@
 <script lang="ts">
 import { store, type ActivityView } from '../lib/store.svelte';
 import { t } from '../lib/i18n';
+import Icon from './Icon.svelte';
 
 const items: { view: ActivityView; icon: string; label: string }[] = [
-  { view: 'connections', icon: '🗂', label: 'connections' },
-  { view: 'scan', icon: '🔍', label: 'scan' },
-  { view: 'models', icon: '🧠', label: 'models' },
-  { view: 'settings', icon: '⚙️', label: 'settings' },
-  { view: 'results', icon: '📊', label: 'results' },
+  { view: 'connections', icon: 'database', label: 'connections' },
+  { view: 'scan', icon: 'search', label: 'scan' },
+  { view: 'models', icon: 'chip', label: 'models' },
+  { view: 'settings', icon: 'sliders', label: 'settings' },
+  { view: 'results', icon: 'chart', label: 'results' },
 ];
 </script>
 
@@ -19,7 +20,7 @@ const items: { view: ActivityView; icon: string; label: string }[] = [
       title={t(store.lang, item.label)}
       onclick={() => store.selectActivity(item.view)}
     >
-      {item.icon}
+      <Icon name={item.icon} size={22} />
     </button>
   {/each}
 </nav>

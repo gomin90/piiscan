@@ -3,11 +3,26 @@ import { store } from '../lib/store.svelte';
 import { api } from '../lib/tauri';
 import { t } from '../lib/i18n';
 import Badge from './Badge.svelte';
+import Icon from './Icon.svelte';
 import type { TableInfo } from '../lib/types';
 
 let schemas = $state<string[]>([]);
 let expanded = $state<Record<string, boolean>>({});
 let tablesBySchema = $state<Record<string, TableInfo[]>>({});
+
+interface ColumnsPayload {
+  connId: string;
+  schema: string;
+  table: string;
+}
+
+// highlight follows the active columns tab (no stale selection)
+const selected = $derived.by(() => {
+  const t = store.activeTab;
+  if (!t || t.kind !== 'columns') return null;
+  const p = t.payload as ColumnsPayload | undefined;
+  return p ? `${p.schema}.${p.table}` : null;
+});
 
 // (re)load schema list whenever the active connection changes
 $effect(() => {
@@ -41,6 +56,22 @@ async function toggleSchema(schema: string): Promise<void> {
   }
 }
 
+function collapseAll(): void {
+  expanded = {};
+}
+
+async function reload(): Promise<void> {
+  const connId = store.activeConnectionId;
+  if (!connId) return;
+  try {
+    schemas = await api.explorerSchemas(connId);
+    tablesBySchema = {};
+    expanded = {};
+  } catch (e) {
+    store.error(e, 'explorer_schemas');
+  }
+}
+
 function fullName(tbl: TableInfo): string {
   return `${tbl.schema}.${tbl.name}`;
 }
@@ -58,29 +89,32 @@ function openColumns(schema: string, table: string): void {
 </script>
 
 <div class="side-section grow">
-  <h3>{t(store.lang, 'explorer')}</h3>
-  <select
-    class="input"
-    value={store.activeConnectionId ?? ''}
-    onchange={(e) => store.selectConnection(e.currentTarget.value || null)}
-  >
-    <option value="" disabled>{t(store.lang, 'connections')}</option>
-    {#each store.connections as conn (conn.id ?? conn.name)}
-      <option value={conn.id}>{conn.name}</option>
-    {/each}
-  </select>
+  <div class="sec-head">
+    <span class="sec-title">{t(store.lang, 'explorer')}</span>
+    <span class="sec-actions">
+      <button class="icon-btn" title={t(store.lang, 'refresh')} onclick={() => void reload()}>
+        <Icon name="refresh" size={14} />
+      </button>
+      <button class="icon-btn" title={t(store.lang, 'collapse_all')} onclick={collapseAll}>
+        <Icon name="collapse" size={14} />
+      </button>
+    </span>
+  </div>
 
-  {#if !store.activeConnectionId}
-    <div class="dim mt">{t(store.lang, 'no_connections')}</div>
-  {:else if schemas.length === 0}
-    <div class="dim mt">{t(store.lang, 'no_schemas')}</div>
-  {:else}
-    <div class="mt">
+  <div class="sec-body">
+    {#if !store.activeConnectionId}
+      <div class="dim">{t(store.lang, 'no_connections')}</div>
+    {:else if schemas.length === 0}
+      <div class="dim">{t(store.lang, 'no_schemas')}</div>
+    {:else}
       {#each schemas as schema (schema)}
         <div class="tree-node">
           <div class="tree-row" onclick={() => void toggleSchema(schema)}>
-            <span class="caret">{expanded[schema] ? '▾' : '▸'}</span>
-            <span class="tree-name">📁 {schema}</span>
+            <span class="caret">
+              <Icon name={expanded[schema] ? 'chevron-down' : 'chevron-right'} size={14} />
+            </span>
+            <Icon name="folder" size={14} />
+            <span class="tree-name">{schema}</span>
           </div>
           {#if expanded[schema]}
             <div class="tree-children">
@@ -90,8 +124,12 @@ function openColumns(schema: string, table: string): void {
                 <div class="dim" style="padding-left:16px">{t(store.lang, 'no_tables')}</div>
               {/if}
               {#each tablesBySchema[schema] ?? [] as tbl (fullName(tbl))}
-                <div class="tree-row">
+                <div
+                  class="tree-row"
+                  class:selected={selected === fullName(tbl)}
+                >
                   <input
+                    class="tree-check"
                     type="checkbox"
                     checked={store.scanTargets.includes(fullName(tbl))}
                     onchange={() => store.toggleScanTarget(fullName(tbl))}
@@ -102,8 +140,12 @@ function openColumns(schema: string, table: string): void {
                     title={tbl.comment ?? fullName(tbl)}
                     onclick={() => openColumns(tbl.schema, tbl.name)}
                   >
-                    {tbl.kind === 'VIEW' ? '👁' : '🗋'} {tbl.name}
+                    <Icon name={tbl.kind === 'VIEW' ? 'eye' : 'table'} size={14} />
                   </span>
+                  <span
+                    class="tree-name"
+                    onclick={() => openColumns(tbl.schema, tbl.name)}
+                  >{tbl.name}</span>
                   <Badge text={tbl.kind} tone={tbl.kind === 'VIEW' ? 'accent' : 'dim'} />
                   {#if tbl.row_estimate !== undefined}
                     <span class="tree-meta">~{tbl.row_estimate}</span>
@@ -114,6 +156,6 @@ function openColumns(schema: string, table: string): void {
           {/if}
         </div>
       {/each}
-    </div>
-  {/if}
+    {/if}
+  </div>
 </div>

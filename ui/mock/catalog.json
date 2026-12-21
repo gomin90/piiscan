@@ -1,0 +1,142 @@
+[
+  {
+    "display_name": "Qwen2.5-0.5B-Instruct Q4_K_M",
+    "files": [
+      "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf"
+    ],
+    "installed": false,
+    "key": "qwen2.5-0.5b-instruct-q4_k_m",
+    "kind": "judge_gguf",
+    "languages": [
+      "ko",
+      "en",
+      "multilingual"
+    ],
+    "license": "Apache-2.0",
+    "min_ram_gb": 4,
+    "notes_ko": "가장 가벼운 판정 모델. RAM 4GB 이상 환경의 기본값으로 추천합니다.",
+    "purpose_en": "Second-pass judgment of ambiguous cells/metadata (default pick)",
+    "purpose_ko": "모호한 셀/메타데이터의 2차 판정 (기본 추천)",
+    "recommended": true,
+    "repo": "bartowski/Qwen2.5-0.5B-Instruct-GGUF",
+    "runnable": true,
+    "size_hint": "~400 MB"
+  },
+  {
+    "display_name": "Qwen2.5-1.5B-Instruct Q4_K_M",
+    "files": [
+      "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf"
+    ],
+    "installed": false,
+    "key": "qwen2.5-1.5b-instruct-q4_k_m",
+    "kind": "judge_gguf",
+    "languages": [
+      "ko",
+      "en",
+      "multilingual"
+    ],
+    "license": "Apache-2.0",
+    "min_ram_gb": 8,
+    "notes_ko": "0.5B 대비 판정 품질이 높습니다. RAM 8GB 이상 권장.",
+    "purpose_en": "Second-pass judgment with higher accuracy",
+    "purpose_ko": "모호한 셀/메타데이터의 2차 판정 (정확도 우선)",
+    "recommended": true,
+    "repo": "bartowski/Qwen2.5-1.5B-Instruct-GGUF",
+    "runnable": true,
+    "size_hint": "~1.0 GB"
+  },
+  {
+    "display_name": "Gemma-3-1B-Instruct Q4_K_M",
+    "files": [
+      "gemma-3-1b-it-Q4_K_M.gguf"
+    ],
+    "installed": false,
+    "key": "gemma-3-1b-it-q4_k_m",
+    "kind": "judge_gguf",
+    "languages": [
+      "ko",
+      "en",
+      "multilingual"
+    ],
+    "license": "Gemma license",
+    "min_ram_gb": 8,
+    "notes_ko": "다국어 지원이 우수하나 Gemma 라이선스 확인이 필요합니다.",
+    "purpose_en": "Alternative judge LLM (Google Gemma 3)",
+    "purpose_ko": "판정 LLM 대안 (Google Gemma 3)",
+    "recommended": false,
+    "repo": "ggml-org/gemma-3-1b-it-GGUF",
+    "runnable": true,
+    "size_hint": "~760 MB"
+  },
+  {
+    "display_name": "Korean NER (Electra, ONNX)",
+    "files": [
+      "onnx/model.onnx",
+      "tokenizer.json",
+      "config.json"
+    ],
+    "installed": false,
+    "key": "korean-ner-electra-onnx",
+    "kind": "ner_onnx",
+    "languages": [
+      "ko"
+    ],
+    "license": "Apache-2.0",
+    "min_ram_gb": 2,
+    "notes_ko": "한국어 특화 경량 NER. 규칙 엔진이 확정하지 못한 '검토 필요' 셀의 보조 판단에 사용됩니다.",
+    "purpose_en": "Korean NER to assist cell-level entity detection",
+    "purpose_ko": "한국어 개체명 인식으로 셀 값의 이름/위치 등 보조 판정",
+    "recommended": true,
+    "repo": "Jsfumato/korean-ner-onnx",
+    "runnable": true,
+    "size_hint": "~50 MB"
+  },
+  {
+    "display_name": "Multilingual NER (DistilBERT, ONNX)",
+    "files": [
+      "onnx/model_quantized.onnx",
+      "tokenizer.json",
+      "config.json",
+      "vocab.txt"
+    ],
+    "installed": false,
+    "key": "multilingual-ner-distilbert-onnx",
+    "kind": "ner_onnx",
+    "languages": [
+      "multilingual"
+    ],
+    "license": "see repository",
+    "min_ram_gb": 2,
+    "notes_ko": "transformers.js 에코시스템의 양자화 ONNX. 다국어 데이터에 적합합니다.",
+    "purpose_en": "Multilingual NER for non-Korean text assistance",
+    "purpose_ko": "다국어 개체명 인식 (영문/기타 언어 데이터 보조)",
+    "recommended": false,
+    "repo": "Xenova/distilbert-base-multilingual-cased-ner-hrl",
+    "runnable": true,
+    "size_hint": "~70 MB"
+  },
+  {
+    "display_name": "Korean PII-NER (RoBERTa, KLUE finetune)",
+    "files": [
+      "model.safetensors",
+      "tokenizer.json",
+      "config.json",
+      "label_map.json"
+    ],
+    "installed": false,
+    "key": "korean-pii-ner-roberta",
+    "kind": "ner_onnx",
+    "languages": [
+      "ko"
+    ],
+    "license": "CC-BY-SA-4.0",
+    "min_ram_gb": 8,
+    "notes_ko": "PyTorch safetensors 형태 — ONNX 변환이 필요합니다 (로드맵). 현재는 참고용 목록 전용입니다.",
+    "purpose_en": "PII-specialized NER (KLUE RoBERTa finetune)",
+    "purpose_ko": "개인정보 특화 NER (KLUE RoBERTa 파인튜닝)",
+    "recommended": false,
+    "repo": "vmaca123/korean-pii-ner-v3",
+    "runnable": false,
+    "size_hint": "~1.3 GB"
+  }
+]

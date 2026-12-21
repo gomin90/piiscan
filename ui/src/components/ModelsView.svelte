@@ -4,6 +4,7 @@ import { api } from '../lib/tauri';
 import { t } from '../lib/i18n';
 import Badge from './Badge.svelte';
 import ProgressBar from './ProgressBar.svelte';
+import Icon from './Icon.svelte';
 import type { CatalogModel, HubModel, InstalledModel } from '../lib/types';
 
 let catalog = $state<CatalogModel[]>([]);
@@ -79,7 +80,7 @@ const cards = $derived(catalog.map((m) => ({ m, dl: modelDownload(m) })));
 </script>
 
 <div>
-  <h2 style="margin-top:0">{t(store.lang, 'models')}</h2>
+  <h2 class="view-title">{t(store.lang, 'models')}</h2>
 
   <div class="section-title">{t(store.lang, 'catalog')}</div>
   <div class="card-grid">
@@ -111,8 +112,8 @@ const cards = $derived(catalog.map((m) => ({ m, dl: modelDownload(m) })));
               disabled={!m.runnable}
               title={m.runnable ? undefined : t(store.lang, 'not_runnable')}
               onclick={() => void onDownload(m)}
-            >⬇ {t(store.lang, 'download')}</button>
-            <a href="https://huggingface.co/{m.repo}" target="_blank" rel="noreferrer">HF ↗</a>
+            ><Icon name="download" size={12} /> {t(store.lang, 'download')}</button>
+            <a href="https://huggingface.co/{m.repo}" target="_blank" rel="noreferrer">HF <Icon name="external-link" size={11} /></a>
           </div>
         {/if}
       </div>

@@ -3,6 +3,7 @@ import { store, DEFAULT_SCAN_OPTIONS } from '../lib/store.svelte';
 import { t } from '../lib/i18n';
 import Badge from './Badge.svelte';
 import ProgressBar from './ProgressBar.svelte';
+import Icon from './Icon.svelte';
 import type { ScanMode } from '../lib/types';
 
 const form = $state({
@@ -34,7 +35,7 @@ function start(): void {
 </script>
 
 <div>
-  <h2 style="margin-top:0">{t(store.lang, 'scan')}</h2>
+  <h2 class="view-title">{t(store.lang, 'scan')}</h2>
 
   <div class="section-title">{t(store.lang, 'scan_targets')} ({store.scanTargets.length})</div>
   {#if store.scanTargets.length === 0}
@@ -43,7 +44,7 @@ function start(): void {
     {#each store.scanTargets as target (target)}
       <span class="chip">
         {target}
-        <button title={t(store.lang, 'remove_target')} onclick={() => store.removeScanTarget(target)}>×</button>
+        <button title={t(store.lang, 'remove_target')} onclick={() => store.removeScanTarget(target)}><Icon name="close" size={11} /></button>
       </span>
     {/each}
     <button class="btn btn-sm btn-danger" onclick={() => store.clearScanTargets()}>
@@ -79,10 +80,10 @@ function start(): void {
     </label>
     <div class="row mt">
       <button class="btn btn-primary" disabled={store.scanning} onclick={start}>
-        ▶ {t(store.lang, 'start_scan')}
+        <Icon name="play" size={12} /> {t(store.lang, 'start_scan')}
       </button>
       <button class="btn btn-danger" disabled={!store.scanning} onclick={() => void store.cancelScan()}>
-        ■ {t(store.lang, 'stop_scan')}
+        <Icon name="stop" size={12} /> {t(store.lang, 'stop_scan')}
       </button>
     </div>
   </div>
@@ -103,7 +104,7 @@ function start(): void {
         {#if p.rows_in_table > 0}<span>table rows: {p.rows_in_table}</span>{/if}
       </div>
       {#if p.current_table}
-        <div class="dim mono mt">▶ {p.current_table}</div>
+        <div class="dim mono mt"><Icon name="chevron-right" size={12} /> {p.current_table}</div>
       {/if}
       {#if p.message}
         <div class="dim mt">{p.message}</div>

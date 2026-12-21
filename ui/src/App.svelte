@@ -9,6 +9,8 @@ import Sidebar from './components/Sidebar.svelte';
 import TabBar from './components/TabBar.svelte';
 import StatusBar from './components/StatusBar.svelte';
 import OutputPanel from './components/OutputPanel.svelte';
+import Breadcrumbs from './components/Breadcrumbs.svelte';
+import Icon from './components/Icon.svelte';
 import ScanView from './components/ScanView.svelte';
 import ModelsView from './components/ModelsView.svelte';
 import SettingsView from './components/SettingsView.svelte';
@@ -56,9 +58,19 @@ onMount(() => {
     <Sidebar />
     <main class="editor">
       <TabBar />
+      <Breadcrumbs />
       <div class="tab-content">
         {#if !activeTab}
-          <div class="empty-hint">piiscan</div>
+          <div class="watermark">
+            <span class="wm-icon"><Icon name="shield" size={88} sw={0.8} /></span>
+            <div class="wm-title">piiscan</div>
+            <div class="wm-sub">{t(store.lang, 'wm_sub')}</div>
+            <div class="wm-hints">
+              <div class="wm-hint"><Icon name="search" size={14} /> {t(store.lang, 'wm_hint_targets')}</div>
+              <div class="wm-hint"><Icon name="play" size={14} /> {t(store.lang, 'wm_hint_scan')}</div>
+              <div class="wm-hint"><Icon name="info" size={14} /> {t(store.lang, 'wm_hint_output')}</div>
+            </div>
+          </div>
         {:else if activeTab.kind === 'scan'}
           <ScanView />
         {:else if activeTab.kind === 'models'}
@@ -87,7 +99,7 @@ onMount(() => {
                     <td class="mono">{col.name}</td>
                     <td class="mono">{col.data_type}</td>
                     <td>{col.is_nullable ? '✓' : ''}</td>
-                    <td>{col.is_primary_key ? '🔑' : ''}</td>
+                    <td class="dim">{#if col.is_primary_key}<Icon name="key" size={12} />{/if}</td>
                     <td class="mono">{col.max_length ?? '—'}</td>
                     <td class="dim">{col.comment ?? ''}</td>
                   </tr>
