@@ -40,5 +40,5 @@
 
 ## 로컬 환경 메모
 - cargo: `$HOME/.cargo/bin/cargo` (PATH에 직접 넣어서 사용)
-- GUI 로컬 실행: `cd ui && npm run dev` (port 1420) + Tauri mock 주입 필요
+- GUI 로컬 실행: `cd ui && npm run dev` (port 1420). **Tauri 없이 브라우저로 열면 dev-mock(`src/lib/dev-mock.ts`)이 자동 설치되어 모든 기능이 클릭 가능** (DEV 전용, 프로덕션 번들 제외). 수동 목업 주입은 불필요해짐
 - Splash 서브에이전트: `127.0.0.1:8000` (로컬), 다운 시 Strata 폴백

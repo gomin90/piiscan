@@ -12,7 +12,11 @@ const devMock: Plugin = {
   apply: 'serve',
   configureServer(server) {
     server.middlewares.use('/mock', (req, res, next) => {
-      const file = (req.url ?? '').split('?')[0].replace(/^\/+/, '');
+      const url = req.url ?? '';
+      // Vite module imports of the same files carry a query (e.g. ?import) —
+      // let Vite's own transform middleware serve those as ES modules.
+      if (url.includes('?')) return next();
+      const file = url.split('?')[0].replace(/^\/+/, '');
       if (!file || file.includes('..')) return next();
       try {
         const data = readFileSync(`${mockDir}/${file}`);

@@ -7,14 +7,15 @@ export interface ConnectionConfig {
   id?: string;
   name: string;
   kind: ConnectionKind;
-  host?: string;
-  port?: number;
+  /** Rust Option<String> serializes None as null over IPC. */
+  host?: string | null;
+  port?: number | null;
   /** Rust field name is `username` (serde snake_case over IPC). */
-  username?: string;
-  password?: string;
-  database?: string;
+  username?: string | null;
+  password?: string | null;
+  database?: string | null;
   /** Rust field name is `sqlite_path`. */
-  sqlite_path?: string;
+  sqlite_path?: string | null;
   created_at?: string;
 }
 
@@ -99,16 +100,16 @@ export interface Settings {
   ai_review_mode: 'selective' | 'all' | 'none';
   ai_max_reviews_per_run: number;
   ai_cell_batch_size: number;
-  active_judge_model?: string;
-  active_ner_model?: string;
+  active_judge_model?: string | null;
+  active_ner_model?: string | null;
 }
 
 export interface AiStatus {
   enabled: boolean;
   judge_backend: string;
-  judge_model?: string;
+  judge_model?: string | null;
   ner_backend: string;
-  ner_model?: string;
+  ner_model?: string | null;
   notes: string[];
 }
 
