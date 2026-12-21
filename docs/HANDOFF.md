@@ -22,6 +22,12 @@
 - 데모 DB: `/tmp/piiscan-demo/demo.db` (customers 7행 + audit_logs), `PIISCAN_HOME=/tmp/piiscan-demo/home`
 - 스캔 결과: meta 8 리스크, full 7행/49 findings/66ms
 
+## UI 개선 패스 (2026-12-21, 커밋 70070f7)
+- UI를 VS Code Dark+ 충실도로 재작성: codicon풍 인라인 SVG 아이콘 세트(`ui/src/components/Icon.svelte`)가 이모지 전면 대체, 사이드바 섹션 헤더+액션 아이콘, 브레드크럼 바, 탭/출력 패널/스테이터스바 크롬, 빈 에디터 워크마크, Dark+ 컨트롤 스타일(버튼 #0e639c, 포커스 #007fd4, 커스텀 체크박스/셀렉트)
+- 목업 픽스처를 `ui/public/mock` → `ui/mock`으로 이동, vite dev 전용 미들웨어가 `/mock/*` 서빙 (Tauri 번들에 미포함). dev 서버: `cd ui && npm run dev` (1420)
+- 검증: svelte-check 0 errors, vite build 성공, 브라우저+Tauri mock으로 전 뷰 스크린샷 (탐색기/컬럼/스캔/결과/모델/설정)
+- 남은 사소 항목(리뷰 2차): 클릭 전용 트리의 키보드 a11y(role/keydown), 스테이터스바 버전 하드코딩(0.8.0)
+
 ## 다음 작업 (우선순위)
 1. **M1** (로드맵 §M1): 
    - `privacy.rs` 미배선 해결 — 결과에 마스킹+fingerprint 적용 (README 주장과 불일치 상태)
