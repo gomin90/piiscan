@@ -5,12 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && npm run check:no-mock",
+    "check:no-mock": "node scripts/check-no-mock.mjs",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "preview": "vite preview"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@tsconfig/svelte": "^5.0.4",
     "@types/node": "^26.6.12",
     "svelte": "^5.0.0",

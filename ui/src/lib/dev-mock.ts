@@ -23,6 +23,12 @@ import type {
 
 type Args = Record<string, unknown> | undefined;
 
+// Release guard: `npm run check:no-mock` (scripts/check-no-mock.mjs) fails the
+// production build if this sentinel string — or a dev-mock chunk file — ever
+// shows up in dist/. A string literal survives minification, so an accidental
+// inclusion of this module can never slip into a release silently.
+export const DEV_MOCK_SENTINEL = '__PIISCAN_DEV_MOCK__';
+
 const DEFAULT_SETTINGS: Settings = {
   language: 'ko',
   scan_batch_size: 1000,

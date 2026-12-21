@@ -38,6 +38,21 @@
 2. **M2**: ai-onnx 크레이트 (ORT 세션 + `maybe_ai_review` 실구현)
 3. **M5**: 보안 게이트 — 자격증명 평문 JSON 저장 → OS keychain, CSP复活, `withGlobalTauri` 축소
 
+## 실앱 구동 매핑 + 릴리즈 가드 (2026-12-21)
+
+### 실앱(Tauri) 실행 — 목업 없음
+- 디버그 바이너리 `target/debug/piiscan`는 `devUrl`(localhost:1420)을 임베드 → **정상 개발 루프**: 터미널1 `cd ui && npm run dev`, 터미널2 `cargo run -p piiscan-app`. Tauri 셸에 `__TAURI_INTERNALS__`가 주입되므로 dev-mock은 **절대 설치되지 않음** (`main.ts`의 `!__TAURI_INTERNALS__ && import.meta.env.DEV` 게이트).
+- 에측 검증(2026-12-21 17:08): LaunchServices(`open`)로 실앱 기동 → 새 `com.apple.WebKit.WebContent` XPC 프로세스 생성 + WebKit Networking이 vite(1420)에 ESTABLISHED → **실 webview가 실 UI를 로드**함을 확인. 시작 IPC(`connections_list`/`settings_get`/`ai_status`)는 디스크 쓰기가 없어 "새 파일 없음"이 정상 상태.
+- `AppPaths::resolve()` = `config_dir()/piiscan` → `~/Library/Application Support/piiscan/{logs,models,runs}` (실기존 디렉토리와 일치).
+- **에이전트 러너 제약**: 이 세션의 셸 컨텍스트는 WindowServer/Screen-Recording TCC 접근이 없어 `screencapture`("could not create image from display")·`osascript` 보조 접근 모두 거부됨. GUI 앱은 `open`(LaunchServices)으로 사용자 세션에 위임해야 띄워짐 (이번엔 `/tmp/PiiScan.app` 최소 번들 래퍼로 기동). 사용자 터미널에서는 `cargo run`으로 직접 실행하면-window가 정상 뜸.
+- **tauri CLI 2.13 quirk**: `tauri dev`의 `beforeDevCommand`(`npm --prefix ../../ui run dev`)를 CLI가 `crates/app` 이외의 cwd에서 실행해 ENOENT (`crates/app`에서 직접 같은 명령은 `piiscan/ui`로 정확히 해석됨 — CLI cwd 버그). 우회: vite 수동 기동 + 바이너리 직접 실행(위). CLI가 `crates/app/Cargo.toml` EOF 개행도 정규화함(무해, 커밋됨).
+- `@tauri-apps/cli ^2.13.1`을 `ui` devDependencies에 추가. 백그라운드 셸은 nvm PATH 미로드 → `export PATH="$HOME/.nvm/versions/node/v24.14.1/bin:$PATH"` 필요.
+
+### 릴리즈 가드 — "목업이 번들에 새면 빌드 실패"
+- `ui/scripts/check-no-mock.mjs` 신규: `dist/` 전체를 재귀 스캔해 ① sentinel 문자열 `__PIISCAN_DEV_MOCK__`(dev-mock.ts의 `DEV_MOCK_SENTINEL`, minify 생존) ② `dev-mock` 이름 청크 발견 시 **exit 1**.
+- `npm run build` = `vite build && npm run check:no-mock` → 릴리즈 빌드가 목업 유출로 **자동 실패**. 양성(주입 시 exit 1, 2 hits 감지)/음성(정상 빌드 4개 파일 통과) 테스트 완료.
+- 목업 유입 경로 자체도 차단됨: 픽스처는 `ui/mock/`(public 아님) + vite 미들웨어는 `apply: 'serve'` (dev 서버 전용), dev-mock은 DEV+무-Tauri 게이트 뒤 dynamic import → 프로덕션 번들에서 트리셰이킹.
+
 ## 로컬 환경 메모
 - cargo: `$HOME/.cargo/bin/cargo` (PATH에 직접 넣어서 사용)
 - GUI 로컬 실행: `cd ui && npm run dev` (port 1420). **Tauri 없이 브라우저로 열면 dev-mock(`src/lib/dev-mock.ts`)이 자동 설치되어 모든 기능이 클릭 가능** (DEV 전용, 프로덕션 번들 제외). 수동 목업 주입은 불필요해짐
