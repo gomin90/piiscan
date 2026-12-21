@@ -68,7 +68,8 @@
   CSP复活, withGlobalTauri 축소, cargo audit/deny, 구조화 에러(thiserror),
   스캔 태스크 panic → ScanStatus::Failed 전환.
 - **M6 릴리스 엔지니어링**: CI(fmt/clippy/test/피처 빌드), tauri bundle(아이콘+active),
-  LICENSE 확정, CHANGELOG, README 로드맵 갱신.
+  LICENSE 확정, CHANGELOG, README 로드맵 갱신. *(2026-12-21 진행: ci.yml/release.yml,
+  bundle active + 아이콘 세트, MIT LICENSE, CHANGELOG, README — v0.8.0 태그로 릴리스 파이프라인 검증. 서명·공증/QA 매트릭스 잔여.)*
 - **M7 v1.0.0**: 버전 bump(workspace+tauri.conf.json), 태그, QA 매트릭스
   (3 DB × 3 OS). 선택: updater, 자동 resume 배선, MSSQL 범위外 공식 문서화.
 
