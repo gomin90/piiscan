@@ -11,6 +11,9 @@ let catalog = $state<CatalogModel[]>([]);
 let installed = $state<InstalledModel[]>([]);
 let hubQuery = $state('');
 let hubResults = $state<HubModel[] | null>(null);
+// In-view tabs: catalog / installed / HF search. Keeps every section one
+// click away at any window height instead of one long blind scroll column.
+let modelsTab = $state<'catalog' | 'installed' | 'search'>('catalog');
 
 $effect(() => {
   void (async () => {
@@ -139,7 +142,19 @@ const cards = $derived(catalog.map((m) => ({ m, dl: modelDownload(m) })));
 <div>
   <h2 class="view-title">{t(store.lang, 'models')}</h2>
 
-  <div class="section-title">{t(store.lang, 'catalog')}</div>
+  <div class="panel-tabs view-tabs">
+    <button class="panel-tab" class:active={modelsTab === 'catalog'} onclick={() => (modelsTab = 'catalog')}>
+      {t(store.lang, 'catalog')} <span class="dim">({catalog.length})</span>
+    </button>
+    <button class="panel-tab" class:active={modelsTab === 'installed'} onclick={() => (modelsTab = 'installed')}>
+      {t(store.lang, 'installed')} <span class="dim">({installed.length})</span>
+    </button>
+    <button class="panel-tab" class:active={modelsTab === 'search'} onclick={() => (modelsTab = 'search')}>
+      {t(store.lang, 'hf_search')}
+    </button>
+  </div>
+
+  {#if modelsTab === 'catalog'}
   <div class="card-grid">
     {#each cards as { m, dl } (m.key)}
       <div class="card">
@@ -175,7 +190,10 @@ const cards = $derived(catalog.map((m) => ({ m, dl: modelDownload(m) })));
         {/if}
       </div>
     {/each}
-  </div>  <div class="section-title">{t(store.lang, 'installed')}</div>
+  </div>
+  {/if}
+
+  {#if modelsTab === 'installed'}
   {#if installed.length === 0}
     <div class="dim">{t(store.lang, 'no_models')}</div>
   {:else}
@@ -208,8 +226,9 @@ const cards = $derived(catalog.map((m) => ({ m, dl: modelDownload(m) })));
       </tbody>
     </table>
   {/if}
+  {/if}
 
-  <div class="section-title">{t(store.lang, 'hf_search')}</div>
+  {#if modelsTab === 'search'}
   <div class="row">
     <input
       class="input"
@@ -293,5 +312,6 @@ const cards = $derived(catalog.map((m) => ({ m, dl: modelDownload(m) })));
         {/each}
       {/if}
     </div>
+  {/if}
   {/if}
 </div>

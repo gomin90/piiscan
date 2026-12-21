@@ -40,8 +40,8 @@ body {
 button { font: inherit; color: inherit; }
 
 ::-webkit-scrollbar { width: 11px; height: 11px; }
-::-webkit-scrollbar-thumb { background: #424242; border: 3px solid transparent; background-clip: padding-box; border-radius: 6px; }
-::-webkit-scrollbar-thumb:hover { background-color: #4f4f4f; }
+::-webkit-scrollbar-thumb { background: #4f4f4f; border: 3px solid transparent; background-clip: padding-box; border-radius: 6px; }
+::-webkit-scrollbar-thumb:hover { background-color: #686868; }
 ::-webkit-scrollbar-corner { background: transparent; }
 
 /* ---------- shell layout ---------- */
@@ -172,6 +172,7 @@ button { font: inherit; color: inherit; }
   border-bottom: 1px solid transparent; cursor: pointer;
 }
 .panel-tab.active { color: var(--text-bright); border-bottom-color: var(--accent); }
+.view-tabs { margin: 2px 0 14px; }
 .panel-actions { margin-left: auto; display: flex; align-items: center; gap: 2px; padding-right: 6px; }
 .output-body {
   height: 150px; overflow-y: auto; font-family: var(--mono);

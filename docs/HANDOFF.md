@@ -62,6 +62,13 @@
 - 실앱(/tmp/PiiScan.app)은 신규 바이너리로 재기동 완료 → 앱 내에서도 picker 동작. 브라우저(1420)는 여전히 dev-mock(스테이터스바 배지 표시), Tauri 셸에서는 목업 미설치.
 - spec-ui.md 동기화: 명령 2건 + HubFileInfo 타입 + §3 검색 결과 다운로드 문구.
 
+## UX 개선 1차: Models 뷰 인뷰 탭 (2026-12-21)
+- 불편 보고: "스크롤 안 하면 뭐가 있는지 모른다" — 실측(1440×900 스크린샷): Models가 카탈로그+설치됨+HF검색 단일 스크롤 컬럼이라 카탈로그 6카드가 뷰포트를 채우고 검색 입력/picker가 폴드 아래로 밀림.
+- 해결: ModelsView를 **인뷰 탭 3종**으로 전환 — `모델 카탈로그 (N)` / `설치된 모델 (N)` / `HUGGINGFACE 검색` (기존 `.panel-tabs/.panel-tab` 스타일 재사용 + 카운트 배지). 각 섹션이 창 높이에 fit, 탭 전환 시 상태(hubResults/picker) 보존, 설치 수 변화가 탭 라벨에 실시간 반영.
+- 전역: 스크롤바 thumb `#424242→#4f4f4f` (hover `#686868`) — 스크롤 가능 여부의 discoverability 개선.
+- 검증: before/after 스크린샷(1440×900), 검색 탭 E2E 재통과(검색→파일 목록→picker), svelte-check 0 errors. 실앱은 vite HMR로 자동 반영됨.
+- 다음 UX 패스 후보: Settings/Result/Scan 뷰 동일 패턴 점검(필요 시 탭/접기 섹션), 출력 패널 기본 높이, `class:active` deprecated warning → Svelte 5 배열 class form 정리(기존 코드 전반).
+
 ## 로컬 환경 메모
 - cargo: `$HOME/.cargo/bin/cargo` (PATH에 직접 넣어서 사용)
 - GUI 로컬 실행: `cd ui && npm run dev` (port 1420). **Tauri 없이 브라우저로 열면 dev-mock(`src/lib/dev-mock.ts`)이 자동 설치되어 모든 기능이 클릭 가능** (DEV 전용, 프로덕션 번들 제외). 수동 목업 주입은 불필요해짐
