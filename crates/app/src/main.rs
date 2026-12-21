@@ -1,0 +1,313 @@
+//! piiscan desktop app — Tauri 2 GUI (VS Code-style).
+//!
+//! Thin command layer over piiscan-core: the webview (ui/index.html) talks
+//! to these `#[tauri::command]` functions; all scanning/model logic lives in
+//! the core crate. GUI is the primary interface (CLI is secondary).
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use piiscan_core::ai::{AiEngine, AiStatus};
+use piiscan_core::config::{AppPaths, Settings};
+use piiscan_core::db::metadata::{list_columns, list_schemas, list_tables, ColumnInfo, TableInfo};
+use piiscan_core::db::{
+    test_connection, ConnectionConfig, ConnectionStore, PoolCache, TestResult,
+};
+use piiscan_core::models::hub::HubModel;
+use piiscan_core::models::catalog::CatalogModel;
+use piiscan_core::models::{InstalledModel, ModelManager};
+use piiscan_core::rules::RuleEngine;
+use piiscan_core::scan::{
+    start_scan, ScanContext, ScanHandle, ScanOptions, ScanProgress, ScanResult,
+};
+use tauri::{Emitter, State};
+
+struct AppState {
+    paths: AppPaths,
+    settings: Mutex<Settings>,
+    pools: PoolCache,
+    models: Arc<ModelManager>,
+    scans: Mutex<HashMap<String, ScanHandle>>,
+}
+
+fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,sqlx=warn")),
+        )
+        .init();
+
+    let paths = AppPaths::resolve();
+    paths
+        .ensure_dirs()
+        .expect("failed to create data directories");
+
+    let state = AppState {
+        settings: Mutex::new(piiscan_core::load_settings(&paths)),
+        pools: PoolCache::new(),
+        models: Arc::new(ModelManager::new(&paths)),
+        scans: Mutex::new(HashMap::new()),
+        paths,
+    };
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(state)
+        .invoke_handler(tauri::generate_handler![
+            connections_list,
+            connections_save,
+            connections_remove,
+            connections_test,
+            explorer_schemas,
+            explorer_tables,
+            explorer_columns,
+            models_catalog,
+            models_installed,
+            models_download,
+            models_remove,
+            models_search,
+            settings_get,
+            settings_save,
+            ai_status,
+            scan_start,
+            scan_progress,
+            scan_cancel,
+            scan_result,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running piiscan");
+}
+// ---------------------------------------------------------------------------
+// Connections
+// ---------------------------------------------------------------------------
+
+fn load_store(state: &AppState) -> ConnectionStore {
+    ConnectionStore::load(&state.paths.connections_file())
+}
+
+#[tauri::command]
+fn connections_list(state: State<'_, AppState>) -> Result<Vec<ConnectionConfig>, String> {
+    Ok(load_store(&state).connections)
+}
+
+#[tauri::command]
+fn connections_save(state: State<'_, AppState>, cfg: ConnectionConfig) -> Result<(), String> {
+    cfg.to_url().map_err(|e| e.to_string())?;
+    let mut store = load_store(&state);
+    store.upsert(cfg);
+    store
+        .save(&state.paths.connections_file())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn connections_remove(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    let mut store = load_store(&state);
+    let removed = store.remove(&id);
+    if removed {
+        store
+            .save(&state.paths.connections_file())
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(removed)
+}
+
+#[tauri::command]
+async fn connections_test(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<TestResult, String> {
+    let store = load_store(&state);
+    let cfg = store
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| format!("connection not found: {id}"))?;
+    Ok(test_connection(&cfg).await)
+}
+
+// ---------------------------------------------------------------------------
+// Explorer (schema browser)
+// ---------------------------------------------------------------------------
+
+async fn pool_for(
+    state: &AppState,
+    conn_id: &str,
+) -> Result<(piiscan_core::db::AnyPool, piiscan_core::DbKind), String> {
+    let store = load_store(state);
+    let cfg = store
+        .get(conn_id)
+        .cloned()
+        .ok_or_else(|| format!("connection not found: {conn_id}"))?;
+    let kind = cfg.kind;
+    let pool = state.pools.pool(&cfg).await.map_err(|e| e.to_string())?;
+    Ok((pool, kind))
+}
+
+#[tauri::command]
+async fn explorer_schemas(
+    state: State<'_, AppState>,
+    conn_id: String,
+) -> Result<Vec<String>, String> {
+    let (pool, kind) = pool_for(&state, &conn_id).await?;
+    list_schemas(kind, &pool).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn explorer_tables(
+    state: State<'_, AppState>,
+    conn_id: String,
+    schema: String,
+) -> Result<Vec<TableInfo>, String> {
+    let (pool, kind) = pool_for(&state, &conn_id).await?;
+    list_tables(kind, &pool, &schema)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn explorer_columns(
+    state: State<'_, AppState>,
+    conn_id: String,
+    schema: String,
+    table: String,
+) -> Result<Vec<ColumnInfo>, String> {
+    let (pool, kind) = pool_for(&state, &conn_id).await?;
+    list_columns(kind, &pool, &schema, &table)
+        .await
+        .map_err(|e| e.to_string())
+}
+// ---------------------------------------------------------------------------
+// Models (catalog + Hugging Face downloads)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+fn models_catalog() -> Vec<CatalogModel> {
+    piiscan_core::models::catalog::catalog()
+}
+
+#[tauri::command]
+fn models_installed(state: State<'_, AppState>) -> Vec<InstalledModel> {
+    state.models.installed()
+}
+
+#[tauri::command]
+async fn models_download(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    key: String,
+) -> Result<InstalledModel, String> {
+    state
+        .models
+        .download_catalog_model(&key, &|p| {
+            let _ = app.emit("piiscan://model-download", &p);
+        })
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn models_remove(state: State<'_, AppState>, key: String) -> Result<bool, String> {
+    state.models.remove(&key).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn models_search(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<HubModel>, String> {
+    state.models.search_hf(&query, 20).await.map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Settings + AI status
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+fn settings_get(state: State<'_, AppState>) -> Result<Settings, String> {
+    Ok(state.settings.lock().expect("settings lock").clone())
+}
+
+#[tauri::command]
+fn settings_save(state: State<'_, AppState>, settings: Settings) -> Result<(), String> {
+    piiscan_core::save_settings(&state.paths, &settings).map_err(|e| e.to_string())?;
+    *state.settings.lock().expect("settings lock") = settings;
+    Ok(())
+}
+
+#[tauri::command]
+fn ai_status(state: State<'_, AppState>) -> AiStatus {
+    let settings = state.settings.lock().expect("settings lock").clone();
+    AiEngine::new(&settings, &state.models, &state.paths)
+        .status()
+        .clone()
+}
+
+// ---------------------------------------------------------------------------
+// Scan orchestration
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+async fn scan_start(
+    state: State<'_, AppState>,
+    conn_id: String,
+    options: ScanOptions,
+) -> Result<String, String> {
+    let store = load_store(&state);
+    let cfg = store
+        .get(&conn_id)
+        .cloned()
+        .ok_or_else(|| format!("connection not found: {conn_id}"))?;
+    let kind = cfg.kind;
+    let label = cfg.masked_display();
+    let pool = state.pools.pool(&cfg).await.map_err(|e| e.to_string())?;
+
+    let settings = state.settings.lock().expect("settings lock").clone();
+    let ctx = Arc::new(ScanContext {
+        pool,
+        kind,
+        engine: Arc::new(RuleEngine::with_paths(&state.paths)),
+        ai: Arc::new(AiEngine::new(&settings, &state.models, &state.paths)),
+        _models: Arc::clone(&state.models),
+        options,
+        label,
+    });
+
+    let handle = start_scan(ctx);
+    let run_id = handle.progress().run_id;
+    state
+        .scans
+        .lock()
+        .expect("scans lock")
+        .insert(run_id.clone(), handle);
+    Ok(run_id)
+}
+
+#[tauri::command]
+fn scan_progress(state: State<'_, AppState>, run_id: String) -> Result<ScanProgress, String> {
+    let scans = state.scans.lock().expect("scans lock");
+    scans
+        .get(&run_id)
+        .map(|h| h.progress())
+        .ok_or_else(|| format!("unknown run: {run_id}"))
+}
+
+#[tauri::command]
+fn scan_cancel(state: State<'_, AppState>, run_id: String) -> Result<(), String> {
+    let scans = state.scans.lock().expect("scans lock");
+    match scans.get(&run_id) {
+        Some(h) => {
+            h.cancel();
+            Ok(())
+        }
+        None => Err(format!("unknown run: {run_id}")),
+    }
+}
+
+#[tauri::command]
+fn scan_result(state: State<'_, AppState>, run_id: String) -> Result<Option<ScanResult>, String> {
+    let scans = state.scans.lock().expect("scans lock");
+    scans
+        .get(&run_id)
+        .map(|h| h.result())
+        .ok_or_else(|| format!("unknown run: {run_id}"))
+}

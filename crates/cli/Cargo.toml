@@ -1,0 +1,22 @@
+[package]
+name = "piiscan-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "piiscan command-line interface (secondary to the GUI)"
+
+[[bin]]
+name = "piiscan-cli"
+path = "src/main.rs"
+
+[dependencies]
+piiscan-core.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+clap.workspace = true
+chrono.workspace = true

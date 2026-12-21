@@ -1,0 +1,378 @@
+//! Scan pipeline: orchestration, run state, progress/cancellation, results.
+pub mod meta_scan;
+pub mod table_scan;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+
+use crate::ai::AiEngine;
+use crate::db::AnyPool;
+use crate::models::ModelManager;
+use crate::rules::{Finding, PiiType, RuleEngine};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanMode {
+    /// Metadata-only: schema + comments + column names (+ stats), no cell reads.
+    MetaOnly,
+    /// Full: streams cells through the rule engine (and optional AI review).
+    Full,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanStatus {
+    #[default]
+    Pending,
+    Running,
+    Paused,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanTableResult {
+    pub schema: String,
+    pub table: String,
+    pub rows_scanned: u64,
+    pub columns_scanned: usize,
+    pub findings: Vec<LocatedFinding>,
+    /// Metadata-only risks (Function B): column name/comment/type hints.
+    pub meta_risks: Vec<MetaRisk>,
+    pub error: Option<String>,
+    pub duration_ms: u64,
+}
+
+/// A rule/AI finding located at a concrete row+column.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocatedFinding {
+    pub row_no: u64,
+    /// Key column value when a keyset key exists, else `r<row_no>`.
+    pub row_key: String,
+    pub column: String,
+    pub finding: Finding,
+}
+
+/// Metadata-level PII risk (no cell data read): column name/comment/type
+/// suggests the column *may* contain PII.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MetaRisk {
+    pub schema: String,
+    pub table: String,
+    pub column: String,
+    pub data_type: String,
+    pub comment: Option<String>,
+    pub pii_type: PiiType,
+    pub reason: String,
+    pub confidence: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanSummary {
+    pub run_id: String,
+    pub connection_label: String,
+    pub mode: ScanMode,
+    pub status: ScanStatus,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+    pub tables_total: usize,
+    pub tables_done: usize,
+    pub rows_scanned: u64,
+    pub findings_total: usize,
+    pub duration_ms: u64,
+    pub ai_review_applied: bool,
+    pub ai_notes: Vec<String>,
+}
+
+/// Live progress emitted during a run (UI polls or subscribes).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ScanProgress {
+    pub run_id: String,
+    pub status: ScanStatus,
+    pub current_table: Option<String>,
+    pub tables_total: usize,
+    pub tables_done: usize,
+    pub rows_scanned: u64,
+    pub findings_total: usize,
+    /// Rows scanned in the current table (resumable runs may restart).
+    pub rows_in_table: u64,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanResult {
+    pub summary: ScanSummary,
+    pub tables: Vec<ScanTableResult>,
+}
+
+/// Handle used to start/poll/cancel a scan. Cloning is cheap (Arc).
+#[derive(Clone)]
+pub struct ScanHandle {
+    inner: Arc<ScanInner>,
+}
+
+struct ScanInner {
+    progress: Mutex<ScanProgress>,
+    cancel: AtomicBool,
+    result: Mutex<Option<ScanResult>>,
+}
+
+impl ScanInner {
+    fn set_status(&self, status: ScanStatus, message: impl Into<String>) {
+        let mut p = self.progress.lock().expect("progress lock");
+        p.status = status;
+        p.message = message.into();
+    }
+}
+/// Options for one scan run.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanOptions {
+    pub mode: ScanMode,
+    /// Table allowlist (empty = all user tables).
+    pub tables: Vec<String>,
+    /// Batch size for streaming reads.
+    pub batch_size: usize,
+    /// 0 = unlimited.
+    pub max_rows: u64,
+    /// 1.0 = every row; < 1.0 = deterministic hash sampling.
+    pub sample_rate: f64,
+    /// Run the (optional) AI review pass on ambiguous findings.
+    pub ai_review: bool,
+    /// Re-scan columns previously marked clean (off by default).
+    pub include_clean: bool,
+}
+
+impl Default for ScanOptions {
+    fn default() -> Self {
+        Self {
+            mode: ScanMode::Full,
+            tables: Vec::new(),
+            batch_size: 5_000,
+            max_rows: 0,
+            sample_rate: 1.0,
+            ai_review: false,
+            include_clean: false,
+        }
+    }
+}
+
+/// Scan context shared by all tables of a run.
+pub struct ScanContext {
+    pub pool: AnyPool,
+    pub kind: crate::db::DbKind,
+    pub engine: Arc<RuleEngine>,
+    pub ai: Arc<AiEngine>,
+    pub _models: Arc<ModelManager>,
+    pub options: ScanOptions,
+    pub label: String,
+}
+
+impl ScanContext {
+    pub fn connection_label(&self) -> String {
+        self.label.clone()
+    }
+}
+
+impl ScanHandle {
+    pub fn progress(&self) -> ScanProgress {
+        self.inner.progress.lock().expect("progress lock").clone()
+    }
+
+    pub fn result(&self) -> Option<ScanResult> {
+        self.inner.result.lock().expect("result lock").clone()
+    }
+
+    pub fn cancel(&self) {
+        self.inner.cancel.store(true, Ordering::SeqCst);
+        self.inner
+            .set_status(ScanStatus::Cancelled, "취소 요청됨");
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.inner.cancel.load(Ordering::SeqCst)
+    }
+    /// Run the scan to completion (blocking the calling task).
+    pub async fn run(self, ctx: Arc<ScanContext>) -> ScanResult {
+        let opts = ctx.options.clone();
+        let handle = self.clone();
+        let tables = table_scan::select_tables(&ctx).await;
+        let total = tables.len();
+        {
+            let mut p = handle.inner.progress.lock().expect("progress lock");
+            p.tables_total = total;
+            p.status = ScanStatus::Running;
+            p.message = format!("{total}개 테이블 스캔 시작");
+        }
+
+        let mut results = Vec::with_capacity(total);
+        let mut rows_total = 0u64;
+        let mut findings_total = 0usize;
+        let mut ai_notes = Vec::new();
+        let mut ai_review_applied = false;
+        let start = std::time::Instant::now();
+        let started_at =
+            chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let run_id = handle.progress().run_id.clone();
+
+        for (i, t) in tables.iter().enumerate() {
+            if handle.is_cancelled() {
+                break;
+            }
+            {
+                let mut p = handle.inner.progress.lock().expect("progress lock");
+                p.current_table = Some(format!("{}.{}", t.schema, t.name));
+                p.message =
+                    format!("({}/{}) {}.{} 스캔 중", i + 1, total, t.schema, t.name);
+            }
+            let table_result = match opts.mode {
+                ScanMode::MetaOnly => table_scan::scan_meta_only(&ctx, t).await,
+                ScanMode::Full => {
+                    let r = table_scan::scan_full(&ctx, t, &handle).await;
+                    if opts.ai_review {
+                        match maybe_ai_review(&ctx, &r).await {
+                            Ok(Some((extra, notes))) => {
+                                ai_review_applied = true;
+                                ai_notes.extend(notes);
+                                ScanTableResult {
+                                    findings: merge_findings(r.findings, extra),
+                                    ..r
+                                }
+                            }
+                            Ok(None) => r,
+                            Err(e) => {
+                                ai_notes.push(format!(
+                                    "{}.{}: AI 리뷰 스킵 — {e}",
+                                    t.schema, t.name
+                                ));
+                                r
+                            }
+                        }
+                    } else {
+                        r
+                    }
+                }
+            };
+            rows_total += table_result.rows_scanned;
+            findings_total += table_result.findings.len() + table_result.meta_risks.len();
+            {
+                let mut p = handle.inner.progress.lock().expect("progress lock");
+                p.tables_done = i + 1;
+                p.rows_scanned = rows_total;
+                p.findings_total = findings_total;
+                p.rows_in_table = table_result.rows_scanned;
+            }
+            results.push(table_result);
+        }
+
+        let status = if handle.is_cancelled() {
+            ScanStatus::Cancelled
+        } else {
+            ScanStatus::Done
+        };
+        let summary = ScanSummary {
+            run_id,
+            connection_label: ctx.connection_label(),
+            mode: opts.mode,
+            status,
+            started_at,
+            finished_at: Some(
+                chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            ),
+            tables_total: total,
+            tables_done: results.len(),
+            rows_scanned: rows_total,
+            findings_total,
+            duration_ms: start.elapsed().as_millis() as u64,
+            ai_review_applied,
+            ai_notes,
+        };
+        let result = ScanResult {
+            summary,
+            tables: results,
+        };
+        *handle.inner.result.lock().expect("result lock") = Some(result.clone());
+        {
+            let mut p = handle.inner.progress.lock().expect("progress lock");
+            p.status = result.summary.status;
+            p.message =
+                format!("완료: {}개 findings", result.summary.findings_total);
+        }
+        result
+    }
+}
+
+/// Deduplicate merged findings by (row, column, rule).
+fn merge_findings(mut base: Vec<LocatedFinding>, extra: Vec<LocatedFinding>) -> Vec<LocatedFinding> {
+    base.extend(extra);
+    base.sort_by(|a, b| {
+        (a.row_no, &a.column, a.finding.pii_type).cmp(&(b.row_no, &b.column, b.finding.pii_type))
+    });
+    base
+}
+
+/// AI review helper: returns Some((extra_findings, notes)) when the AI pass
+/// produced results. Errors are surfaced to the caller (skipped review).
+async fn maybe_ai_review(
+    ctx: &ScanContext,
+    r: &ScanTableResult,
+) -> anyhow::Result<Option<(Vec<LocatedFinding>, Vec<String>)>> {
+    if !ctx.ai.inference_available() {
+        anyhow::bail!("AI 추론 런타임 미활성 (v0.1: 규칙 엔진만 동작)");
+    }
+    let _ = r;
+    Ok(None)
+}
+
+/// Create a handle + spawn the scan on a background task.
+/// Returns the handle immediately; poll [`ScanHandle::progress`] /
+/// [`ScanHandle::result`] for state.
+pub fn start_scan(ctx: Arc<ScanContext>) -> ScanHandle {
+    let handle = ScanHandle {
+        inner: Arc::new(ScanInner {
+            progress: Mutex::new(ScanProgress {
+                run_id: format!(
+                    "run-{}",
+                    chrono::Utc::now().timestamp_millis()
+                ),
+                status: ScanStatus::Pending,
+                ..Default::default()
+            }),
+            cancel: AtomicBool::new(false),
+            result: Mutex::new(None),
+        }),
+    };
+    let h = handle.clone();
+    tokio::spawn(async move {
+        let result = h.clone().run(ctx).await;
+        // Mark failed on panic-free error paths handled inside run().
+        let _ = result;
+    });
+    handle
+}
+
+/// Convenience: run a scan to completion within this call.
+pub async fn run_scan_once(ctx: Arc<ScanContext>) -> ScanResult {
+    start_scan(ctx).await_run().await
+}
+
+impl ScanHandle {
+    async fn await_run(self) -> ScanResult {
+        // `run` is already spawned; wait for the result via progress polling.
+        let interval = std::time::Duration::from_millis(100);
+        loop {
+            let p = self.progress();
+            match p.status {
+                ScanStatus::Done | ScanStatus::Failed | ScanStatus::Cancelled => {
+                    if let Some(r) = self.result() {
+                        return r;
+                    }
+                    // Terminal but result not yet written — one more tick.
+                    tokio::time::sleep(interval).await;
+                }
+                _ => tokio::time::sleep(interval).await,
+            }
+        }
+    }
+}

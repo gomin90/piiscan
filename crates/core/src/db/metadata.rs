@@ -1,0 +1,311 @@
+//! Schema / table / column metadata discovery.
+//! This is the data source for Function B (metadata-only PII analysis) and
+//! for the GUI explorer tree.
+use anyhow::{Context as _, Result};
+use serde::{Deserialize, Serialize};
+use sqlx::AnyPool;
+use sqlx::Row as _;
+
+use super::connection::DbKind;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TableInfo {
+    pub schema: String,
+    pub name: String,
+    /// "TABLE" or "VIEW"
+    pub kind: String,
+    pub comment: Option<String>,
+    /// Best-effort row estimate (None when unknown/timeout).
+    pub row_estimate: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ColumnInfo {
+    pub schema: String,
+    pub table: String,
+    pub name: String,
+    pub position: i64,
+    pub data_type: String,
+    pub is_nullable: bool,
+    pub is_primary_key: bool,
+    pub max_length: Option<i64>,
+    pub comment: Option<String>,
+}
+
+/// List schemas (PostgreSQL/MySQL) or the single "main" schema (SQLite).
+pub async fn list_schemas(kind: DbKind, pool: &AnyPool) -> Result<Vec<String>> {
+    match kind {
+        DbKind::Sqlite => Ok(vec!["main".to_string()]),
+        DbKind::Postgres => {
+            let rows = sqlx::query(
+                "SELECT schema_name FROM information_schema.schemata \
+                 WHERE schema_name NOT IN ('pg_catalog','information_schema','pg_toast') \
+                 ORDER BY schema_name",
+            )
+            .fetch_all(pool)
+            .await
+            .context("failed to list PostgreSQL schemas")?;
+            Ok(rows
+                .iter()
+                .filter_map(|r| r.try_get::<String, _>(0).ok())
+                .collect())
+        }
+        DbKind::Mysql => {
+            let rows = sqlx::query("SHOW DATABASES")
+                .fetch_all(pool)
+                .await
+                .context("failed to list MySQL databases")?;
+            Ok(rows
+                .iter()
+                .filter_map(|r| r.try_get::<String, _>(0).ok())
+                .collect())
+        }
+    }
+}
+
+/// List tables and views of one schema.
+pub async fn list_tables(
+    kind: DbKind,
+    pool: &AnyPool,
+    schema: &str,
+) -> Result<Vec<TableInfo>> {
+    kind.validate_ident(schema)?;
+    let sql = match kind {
+        DbKind::Sqlite => {
+            "SELECT name, type FROM sqlite_master \
+             WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' \
+             ORDER BY name"
+                .to_string()
+        }
+        _ => format!(
+            "SELECT table_name, table_type FROM information_schema.tables \
+             WHERE table_schema = $1 AND table_type IN ('BASE TABLE','VIEW') \
+             ORDER BY table_name"
+        ),
+    };
+    // sql is built from static dialect strings only (no user input).
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+    if kind != DbKind::Sqlite {
+        q = q.bind(schema.to_string());
+    }
+    let rows = q.fetch_all(pool).await.context("failed to list tables")?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in &rows {
+        let name: String = r.try_get(0)?;
+        let ttype: String = r.try_get(1)?;
+        let kind_str = if ttype.eq_ignore_ascii_case("VIEW") {
+            "VIEW".to_string()
+        } else {
+            "TABLE".to_string()
+        };
+        out.push(TableInfo {
+            schema: schema.to_string(),
+            name,
+            kind: kind_str,
+            comment: None,
+            row_estimate: None,
+        });
+    }
+    Ok(out)
+}
+/// List columns of one table, including primary-key flags and comments where
+/// the dialect supports them (PostgreSQL/MySQL; SQLite has no comments).
+pub async fn list_columns(
+    kind: DbKind,
+    pool: &AnyPool,
+    schema: &str,
+    table: &str,
+) -> Result<Vec<ColumnInfo>> {
+    kind.validate_ident(schema)?;
+    kind.validate_ident(table)?;
+    match kind {
+        DbKind::Sqlite => list_columns_sqlite(pool, schema, table).await,
+        DbKind::Postgres | DbKind::Mysql => list_columns_std(kind, pool, schema, table).await,
+    }
+}
+
+async fn list_columns_sqlite(
+    pool: &AnyPool,
+    schema: &str,
+    table: &str,
+) -> Result<Vec<ColumnInfo>> {
+    let qname = DbKind::Sqlite.quote_ident(table);
+    let sql = format!("PRAGMA table_info({qname})");
+    // qname is a quoted identifier validated by `validate_ident` upstream.
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .fetch_all(pool)
+        .await
+        .context("PRAGMA table_info failed")?;
+    let mut pks: std::collections::HashSet<String> = Default::default();
+    let mut cols = Vec::with_capacity(rows.len());
+    for r in &rows {
+        let position: i64 = r.try_get(0)?;
+        let name: String = r.try_get(1)?;
+        let data_type: String = r.try_get::<Option<String>, _>(2)?.unwrap_or_default();
+        let notnull: i64 = r.try_get::<Option<i64>, _>(3)?.unwrap_or(0);
+        let pk: i64 = r.try_get::<Option<i64>, _>(5)?.unwrap_or(0);
+        if pk > 0 {
+            pks.insert(name.clone());
+        }
+        cols.push(ColumnInfo {
+            schema: schema.to_string(),
+            table: table.to_string(),
+            name,
+            position,
+            data_type,
+            is_nullable: notnull == 0,
+            is_primary_key: false,
+            max_length: None,
+            comment: None,
+        });
+    }
+    for c in cols.iter_mut() {
+        c.is_primary_key = pks.contains(&c.name);
+    }
+    Ok(cols)
+}
+
+fn pk_set_contains(set: &std::collections::HashSet<String>, name: &str) -> bool {
+    set.contains(name)
+}
+/// PostgreSQL / MySQL column listing via information_schema (+ PG catalog
+/// comments, + primary keys from table_constraints/key_column_usage).
+async fn list_columns_std(
+    kind: DbKind,
+    pool: &AnyPool,
+    schema: &str,
+    table: &str,
+) -> Result<Vec<ColumnInfo>> {
+    let mut cols: Vec<ColumnInfo> = Vec::new();
+    let mut comments: std::collections::HashMap<String, String> = Default::default();
+    let mut pks: std::collections::HashSet<String> = Default::default();
+
+    let comment_col = if kind == DbKind::Mysql {
+        ", column_comment"
+    } else {
+        ""
+    };
+    let sql = format!(
+        "SELECT column_name, ordinal_position, data_type, is_nullable, \
+         character_maximum_length{comment_col} \
+         FROM information_schema.columns \
+         WHERE table_schema = $1 AND table_name = $2 \
+         ORDER BY ordinal_position"
+    );
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(schema.to_string())
+        .bind(table.to_string())
+        .fetch_all(pool)
+        .await
+        .context("failed to list columns")?;
+    for r in &rows {
+        let name: String = r.try_get(0)?;
+        let position: i64 = r.try_get(1)?;
+        let data_type: String = r.try_get::<Option<String>, _>(2)?.unwrap_or_default();
+        let is_nullable: String =
+            r.try_get::<Option<String>, _>(3)?.unwrap_or_else(|| "YES".into());
+        let max_length: Option<i64> = r.try_get(4)?;
+        let comment: Option<String> = if kind == DbKind::Mysql {
+            r.try_get::<Option<String>, _>(5).ok().flatten()
+        } else {
+            None
+        };
+        cols.push(ColumnInfo {
+            schema: schema.to_string(),
+            table: table.to_string(),
+            name: name.clone(),
+            position,
+            data_type,
+            is_nullable: !is_nullable.eq_ignore_ascii_case("NO"),
+            is_primary_key: false,
+            max_length,
+            comment,
+        });
+    }
+
+    let pk_sql = "SELECT kcu.column_name \
+                  FROM information_schema.table_constraints tc \
+                  JOIN information_schema.key_column_usage kcu \
+                    ON tc.constraint_name = kcu.constraint_name \
+                  WHERE tc.table_schema = $1 AND tc.table_name = $2 \
+                    AND tc.constraint_type = 'PRIMARY KEY'";
+    if let Ok(pk_rows) = sqlx::query(pk_sql)
+        .bind(schema.to_string())
+        .bind(table.to_string())
+        .fetch_all(pool)
+        .await
+    {
+        for r in &pk_rows {
+            if let Ok(n) = r.try_get::<String, _>(0) {
+                pks.insert(n);
+            }
+        }
+    }
+
+    if kind == DbKind::Postgres {
+        let cm_sql = "SELECT a.attname, pg_catalog.col_description(a.attrelid, a.attnum) \
+                      FROM pg_catalog.pg_attribute a \
+                      JOIN pg_catalog.pg_class c ON a.attrelid = c.oid \
+                      JOIN pg_catalog.pg_namespace n ON c.relnamespace = n.oid \
+                      WHERE n.nspname = $1 AND c.relname = $2 \
+                        AND a.attnum > 0 AND NOT a.attisdropped";
+        if let Ok(cm_rows) = sqlx::query(cm_sql)
+            .bind(schema.to_string())
+            .bind(table.to_string())
+            .fetch_all(pool)
+            .await
+        {
+            for r in &cm_rows {
+                if let (Ok(name), Ok(Some(cm))) = (
+                    r.try_get::<String, _>(0),
+                    r.try_get::<Option<String>, _>(1),
+                ) {
+                    if !cm.trim().is_empty() {
+                        comments.insert(name, cm);
+                    }
+                }
+            }
+        }
+    }
+
+    for c in cols.iter_mut() {
+        c.is_primary_key = pk_set_contains(&pks, &c.name);
+        if c.comment.is_none() {
+            c.comment = comments.get(&c.name).cloned();
+        }
+    }
+    Ok(cols)
+}
+
+/// Best-effort `count(*)` with a 5s timeout (None on timeout/error).
+pub async fn estimate_row_count(
+    kind: DbKind,
+    pool: &AnyPool,
+    schema: &str,
+    table: &str,
+) -> Option<i64> {
+    kind.validate_ident(schema).ok()?;
+    kind.validate_ident(table).ok()?;
+    let qname = qualified_name(kind, schema, table);
+    let sql = format!("SELECT count(*) FROM {qname}");
+    // qname is built from validated + quoted identifiers only.
+    let fut = sqlx::query(sqlx::AssertSqlSafe(sql)).fetch_one(pool);
+    match tokio::time::timeout(std::time::Duration::from_secs(5), fut).await {
+        Ok(Ok(row)) => row.try_get::<i64, _>(0).ok(),
+        Ok(Err(_)) => None,
+        Err(_) => None,
+    }
+}
+
+/// Quoted, fully-qualified table name for the given dialect.
+pub fn qualified_name(kind: DbKind, schema: &str, table: &str) -> String {
+    if kind == DbKind::Sqlite {
+        kind.quote_ident(table)
+    } else {
+        format!(
+            "{}.{}",
+            kind.quote_ident(schema),
+            kind.quote_ident(table)
+        )
+    }
+}

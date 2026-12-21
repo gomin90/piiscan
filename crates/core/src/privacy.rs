@@ -1,0 +1,109 @@
+//! PII masking / fingerprinting / log redaction.
+//!
+//! Privacy rule: raw personal values never leave the scan engine. Results,
+//! reports, and logs carry masked previews and salted fingerprints only.
+use crate::rules::types::PiiType;
+use sha2::{Digest, Sha256};
+
+/// Salted fingerprint (first 12 hex chars of SHA-256) for grouping equal
+/// values across cells without storing the value. Salt is per-process, so
+/// fingerprints are not linkable across runs/installs.
+pub fn fingerprint(value: &str) -> String {
+    use std::sync::OnceLock;
+    static SALT: OnceLock<String> = OnceLock::new();
+    let salt = SALT.get_or_init(|| uuid::Uuid::new_v4().to_string());
+    let mut h = Sha256::new();
+    h.update(salt.as_bytes());
+    h.update(value.as_bytes());
+    hex::encode(&h.finalize()[..6])
+}
+
+/// Replace every alphanumeric char with '*' while keeping separators,
+/// so the shape (e.g. `950101-1******`) stays recognizable.
+fn mask_keep_shape(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| if c.is_alphanumeric() { '*' } else { c })
+        .collect()
+}
+
+/// Masked preview for display/reports. Never returns the raw value.
+pub fn mask_value(value: &str, pii: PiiType) -> String {
+    let t = value.trim();
+    if t.is_empty() {
+        return String::new();
+    }
+    let digits: String = t.chars().filter(|c| c.is_ascii_digit()).collect();
+    match pii {
+        // Card: industry-standard BIN display (first 4 / last 2).
+        PiiType::CreditCardNumber if digits.len() >= 8 => {
+            let mut out = String::new();
+            for (i, c) in t.chars().enumerate() {
+                let digit_idx = t[..i].chars().filter(|x| x.is_ascii_digit()).count();
+                if c.is_ascii_digit()
+                    && digit_idx >= 4
+                    && digit_idx < digits.len().saturating_sub(2)
+                {
+                    out.push('*');
+                } else {
+                    out.push(c);
+                }
+            }
+            out
+        }
+        // Phone: keep area/code prefix, mask the rest.
+        PiiType::PhoneNumber => {
+            let head: String = t.chars().take(3).collect();
+            format!("{head}{}", "*".repeat(t.chars().count().saturating_sub(3)))
+        }
+        // Email: keep local-part initial and the full domain.
+        PiiType::EmailAddress => match t.split_once('@') {
+            Some((local, domain)) => {
+                let head: String = local.chars().take(1).collect();
+                format!("{head}***@{domain}")
+            }
+            None => mask_keep_shape(t),
+        },
+        // Name: keep the first character only.
+        PiiType::FullName => {
+            let head: String = t.chars().take(1).collect();
+            format!("{head}{}*", "*".repeat(t.chars().count().saturating_sub(1).min(3)))
+        }
+        // Address: keep the leading region tokens, truncate the detail.
+        PiiType::StreetAddress => {
+            let head: String = t.chars().take(8).collect();
+            format!("{head}…")
+        }
+        _ => mask_keep_shape(t),
+    }
+}
+
+/// Redact anything that looks like a phone/email/long-digit run from free
+/// text before it reaches logs.
+pub fn redact_for_log(text: &str) -> String {
+    static EMAIL: OnceLock<regex::Regex> = OnceLock::new();
+    static LONGNUM: OnceLock<regex::Regex> = OnceLock::new();
+    static PHONE: OnceLock<regex::Regex> = OnceLock::new();
+    let email = EMAIL.get_or_init(|| {
+        regex::Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}").unwrap()
+    });
+    let longnum = LONGNUM.get_or_init(|| regex::Regex::new(r"\d[\d\- ]{7,}\d").unwrap());
+    let phone = PHONE.get_or_init(|| {
+        regex::Regex::new(r"(?:\+82|0\d{2,3})[-.) ]?\d{3,4}[-.) ]?\d{4}").unwrap()
+    });
+    let s = email.replace_all(text, "[EMAIL]").into_owned();
+    let s = phone.replace_all(&s, "[PHONE]").into_owned();
+    longnum.replace_all(&s, "[NUM]").into_owned()
+}
+
+/// Truncate to at most `max_chars` characters (char-boundary safe).
+/// Returns (truncated_text, was_truncated).
+pub fn truncate_chars(s: &str, max_chars: usize) -> (String, bool) {
+    if s.chars().count() <= max_chars {
+        return (s.to_string(), false);
+    }
+    let out: String = s.chars().take(max_chars).collect();
+    (out, true)
+}
+
+use std::sync::OnceLock;

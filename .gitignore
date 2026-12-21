@@ -1,0 +1,16 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Node / UI
+ui/node_modules/
+ui/dist/
+npm-debug.log*
+
+# Local data / secrets
+*.local
+.env
+.DS_Store
+
+# Model downloads (large, user-installed)
+/models/

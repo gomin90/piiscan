@@ -1,0 +1,57 @@
+// Single gateway to the Tauri backend. All invoke() calls live here.
+// Command names and argument keys are snake_case, exactly as the Rust side expects.
+import { invoke } from '@tauri-apps/api/core';
+import type {
+  AiStatus,
+  CatalogModel,
+  ConnectionConfig,
+  HubModel,
+  InstalledModel,
+  ScanOptions,
+  ScanProgress,
+  ScanResult,
+  Settings,
+  TableInfo,
+  TestResult,
+  ColumnInfo,
+} from './types';
+
+export function cmd<T>(name: string, args?: Record<string, unknown>): Promise<T> {
+  return invoke<T>(name, args);
+}
+
+export const api = {
+  // Connections
+  connectionsList: () => cmd<ConnectionConfig[]>('connections_list'),
+  connectionsSave: (cfg: ConnectionConfig) => cmd<void>('connections_save', { cfg }),
+  connectionsRemove: (id: string) => cmd<boolean>('connections_remove', { id }),
+  connectionsTest: (id: string) => cmd<TestResult>('connections_test', { id }),
+
+  // Explorer
+  explorerSchemas: (connId: string) => cmd<string[]>('explorer_schemas', { conn_id: connId }),
+  explorerTables: (connId: string, schema: string) =>
+    cmd<TableInfo[]>('explorer_tables', { conn_id: connId, schema }),
+  explorerColumns: (connId: string, schema: string, table: string) =>
+    cmd<ColumnInfo[]>('explorer_columns', { conn_id: connId, schema, table }),
+
+  // Models
+  modelsCatalog: () => cmd<CatalogModel[]>('models_catalog'),
+  modelsInstalled: () => cmd<InstalledModel[]>('models_installed'),
+  modelsDownload: (key: string) => cmd<InstalledModel>('models_download', { key }),
+  modelsRemove: (key: string) => cmd<boolean>('models_remove', { key }),
+  modelsSearch: (query: string) => cmd<HubModel[]>('models_search', { query }),
+
+  // Settings / AI
+  settingsGet: () => cmd<Settings>('settings_get'),
+  settingsSave: (settings: Settings) => cmd<void>('settings_save', { settings }),
+  aiStatus: () => cmd<AiStatus>('ai_status'),
+
+  // Scan
+  scanStart: (connId: string, options: ScanOptions) =>
+    cmd<string>('scan_start', { conn_id: connId, options }),
+  scanProgress: (runId: string) => cmd<ScanProgress>('scan_progress', { run_id: runId }),
+  scanCancel: (runId: string) => cmd<void>('scan_cancel', { run_id: runId }),
+  scanResult: (runId: string) => cmd<ScanResult | null>('scan_result', { run_id: runId }),
+} as const;
+
+export type ApiName = keyof typeof api;
