@@ -10,19 +10,20 @@ let testResult = $state<TestResult | null>(null);
 let testing = $state(false);
 
 function emptyForm(): ConnectionConfig {
-  return { name: '', kind: 'sqlite', database: '', host: '', port: 5432, user: '', password: '', path: '' };
+  return { name: '', kind: 'sqlite', database: '', host: '', port: 5432, username: '', password: '', sqlite_path: '' };
 }
 
 const isServer = $derived(form.kind !== 'sqlite');
 
 async function onSave(): Promise<void> {
   const cfg: ConnectionConfig = {
+    ...(form.id ? { id: form.id } : {}),
     name: form.name,
     kind: form.kind,
-    database: form.database,
+    database: form.database || undefined,
     ...(isServer
-      ? { host: form.host, port: Number(form.port), user: form.user, password: form.password }
-      : { path: form.path }),
+      ? { host: form.host, port: Number(form.port), username: form.username, password: form.password }
+      : { sqlite_path: form.sqlite_path }),
   };
   const ok = await store.saveConnection(cfg);
   if (ok) {
@@ -58,7 +59,7 @@ async function onTest(conn: ConnectionConfig): Promise<void> {
       onclick={() => store.selectConnection(conn.id ?? null)}
     >
       <span class="tree-name">💾 {conn.name}</span>
-      <span class="spacer" style="flex:1" />
+      <span class="spacer" style="flex:1"></span>
       <button
         class="btn btn-sm"
         disabled={testing || !conn.id}
@@ -89,9 +90,8 @@ async function onTest(conn: ConnectionConfig): Promise<void> {
       {:else}
         <span class="badge badge-error">{t(store.lang, 'test_failed')}</span>
       {/if}
-      {#if testResult.message}<div class="dim mono mt">{testResult.message}</div>{/if}
-      {#if testResult.version}<div class="dim mono">{t(store.lang, 'version')}: {testResult.version}</div>{/if}
       {#if testResult.error}<div class="error-box">{testResult.error}</div>{/if}
+      {#if testResult.server_version}<div class="dim mono">{t(store.lang, 'version')}: {testResult.server_version}{#if testResult.latency_ms} ({testResult.latency_ms} ms){/if}</div>{/if}
     </div>
   {/if}
 
@@ -119,14 +119,14 @@ async function onTest(conn: ConnectionConfig): Promise<void> {
             oninput={(e) => (form.port = Number(e.currentTarget.value))} />
         </label>
         <label class="field">{t(store.lang, 'user')}
-          <input class="input" bind:value={form.user} />
+          <input class="input" bind:value={form.username} />
         </label>
         <label class="field">{t(store.lang, 'password')}
           <input class="input" type="password" bind:value={form.password} autocomplete="new-password" />
         </label>
       {:else}
         <label class="field">{t(store.lang, 'path')}
-          <input class="input" bind:value={form.path} placeholder="/abs/path/db.sqlite" />
+          <input class="input" bind:value={form.sqlite_path} placeholder="/abs/path/db.sqlite" />
         </label>
       {/if}
       <label class="field">{t(store.lang, 'database')}

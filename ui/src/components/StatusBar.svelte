@@ -15,7 +15,7 @@ const progressText = $derived(
   {#if p && store.scanning}
     <span class="mono">{progressText}</span>
   {/if}
-  <span class="spacer" />
+  <span class="spacer"></span>
   <span>{t(store.lang, 'version')}: 0.1.0</span>
   <span>{store.lang.toUpperCase()}</span>
 </footer>

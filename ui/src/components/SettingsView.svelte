@@ -15,6 +15,11 @@ const dirty = $derived(
   draft !== null && store.settings !== null && JSON.stringify(draft) !== JSON.stringify(store.settings),
 );
 
+/** null-safe field setter (narrowing does not survive inline handlers) */
+function set<K extends keyof Settings>(key: K, value: Settings[K]): void {
+  if (draft) draft = { ...draft, [key]: value };
+}
+
 async function onSave(): Promise<void> {
   if (!draft) return;
   await store.saveSettings(draft);
@@ -34,7 +39,7 @@ function num(v: string): number {
   {:else}
     <div class="row" style="max-width:640px">
       <label class="field" style="flex:1">{t(store.lang, 'language')}
-        <select class="input" onchange={(e) => (draft.language = e.currentTarget.value === 'en' ? 'en' : 'ko')}>
+        <select class="input" onchange={(e) => set('language', e.currentTarget.value === 'en' ? 'en' : 'ko')}>
           <option value="ko" selected={draft.language === 'ko'}>한국어</option>
           <option value="en" selected={draft.language === 'en'}>English</option>
         </select>
@@ -45,15 +50,15 @@ function num(v: string): number {
     <div class="card" style="max-width:640px">
       <label class="field">{t(store.lang, 'batch_size')}
         <input class="input" type="number" min="1" value={draft.scan_batch_size}
-          oninput={(e) => (draft.scan_batch_size = num(e.currentTarget.value))} />
+          oninput={(e) => set('scan_batch_size', num(e.currentTarget.value))} />
       </label>
       <label class="field">{t(store.lang, 'max_rows')}
         <input class="input" type="number" min="0" value={draft.scan_max_rows}
-          oninput={(e) => (draft.scan_max_rows = num(e.currentTarget.value))} />
+          oninput={(e) => set('scan_max_rows', num(e.currentTarget.value))} />
       </label>
       <label class="field">{t(store.lang, 'sample_rate')}
         <input class="input" type="number" min="0" max="1" step="0.1" value={draft.scan_sample_rate}
-          oninput={(e) => (draft.scan_sample_rate = num(e.currentTarget.value))} />
+          oninput={(e) => set('scan_sample_rate', num(e.currentTarget.value))} />
       </label>
     </div>
 
@@ -61,21 +66,21 @@ function num(v: string): number {
     <div class="card" style="max-width:640px">
       <label class="field">{t(store.lang, 'keep_detail_hits')}
         <input class="input" type="number" min="0" value={draft.keep_detail_hits}
-          oninput={(e) => (draft.keep_detail_hits = num(e.currentTarget.value))} />
+          oninput={(e) => set('keep_detail_hits', num(e.currentTarget.value))} />
       </label>
       <label class="field">{t(store.lang, 'keep_detail_samples')}
         <input class="input" type="number" min="0" value={draft.keep_detail_samples}
-          oninput={(e) => (draft.keep_detail_samples = num(e.currentTarget.value))} />
+          oninput={(e) => set('keep_detail_samples', num(e.currentTarget.value))} />
       </label>
     </div>
 
     <div class="section-title">{t(store.lang, 'ai_options')}</div>
     <div class="card" style="max-width:640px">
       <label class="inline">
-        <input type="checkbox" bind:checked={draft.ai_enabled} /> {t(store.lang, 'enabled')}
+        <input type="checkbox" checked={draft.ai_enabled} onchange={(e) => set('ai_enabled', e.currentTarget.checked)} /> {t(store.lang, 'enabled')}
       </label>
       <label class="field">{t(store.lang, 'ai_review_mode')}
-        <select class="input" onchange={(e) => (draft.ai_review_mode = e.currentTarget.value as Settings['ai_review_mode'])}>
+        <select class="input" onchange={(e) => set('ai_review_mode', e.currentTarget.value as Settings['ai_review_mode'])}>
           <option value="selective" selected={draft.ai_review_mode === 'selective'}>{t(store.lang, 'review_selective')}</option>
           <option value="all" selected={draft.ai_review_mode === 'all'}>{t(store.lang, 'review_all')}</option>
           <option value="none" selected={draft.ai_review_mode === 'none'}>{t(store.lang, 'review_none')}</option>
@@ -83,17 +88,17 @@ function num(v: string): number {
       </label>
       <label class="field">{t(store.lang, 'ai_max_reviews')}
         <input class="input" type="number" min="0" value={draft.ai_max_reviews_per_run}
-          oninput={(e) => (draft.ai_max_reviews_per_run = num(e.currentTarget.value))} />
+          oninput={(e) => set('ai_max_reviews_per_run', num(e.currentTarget.value))} />
       </label>
       <label class="field">{t(store.lang, 'ai_cell_batch')}
         <input class="input" type="number" min="1" value={draft.ai_cell_batch_size}
-          oninput={(e) => (draft.ai_cell_batch_size = num(e.currentTarget.value))} />
+          oninput={(e) => set('ai_cell_batch_size', num(e.currentTarget.value))} />
       </label>
       <label class="field">{t(store.lang, 'active_judge')}
-        <input class="input" bind:value={draft.active_judge_model} />
+        <input class="input" value={draft.active_judge_model ?? ''} oninput={(e) => set('active_judge_model', e.currentTarget.value)} />
       </label>
       <label class="field">{t(store.lang, 'active_ner')}
-        <input class="input" bind:value={draft.active_ner_model} />
+        <input class="input" value={draft.active_ner_model ?? ''} oninput={(e) => set('active_ner_model', e.currentTarget.value)} />
       </label>
     </div>
 

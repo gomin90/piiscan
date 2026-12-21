@@ -27,12 +27,13 @@ export const api = {
   connectionsRemove: (id: string) => cmd<boolean>('connections_remove', { id }),
   connectionsTest: (id: string) => cmd<TestResult>('connections_test', { id }),
 
-  // Explorer
-  explorerSchemas: (connId: string) => cmd<string[]>('explorer_schemas', { conn_id: connId }),
+  // Explorer — Tauri 2 converts command args to camelCase on the JS side
+  // (Rust `conn_id` must be passed as `connId`).
+  explorerSchemas: (connId: string) => cmd<string[]>('explorer_schemas', { connId }),
   explorerTables: (connId: string, schema: string) =>
-    cmd<TableInfo[]>('explorer_tables', { conn_id: connId, schema }),
+    cmd<TableInfo[]>('explorer_tables', { connId, schema }),
   explorerColumns: (connId: string, schema: string, table: string) =>
-    cmd<ColumnInfo[]>('explorer_columns', { conn_id: connId, schema, table }),
+    cmd<ColumnInfo[]>('explorer_columns', { connId, schema, table }),
 
   // Models
   modelsCatalog: () => cmd<CatalogModel[]>('models_catalog'),
@@ -48,10 +49,10 @@ export const api = {
 
   // Scan
   scanStart: (connId: string, options: ScanOptions) =>
-    cmd<string>('scan_start', { conn_id: connId, options }),
-  scanProgress: (runId: string) => cmd<ScanProgress>('scan_progress', { run_id: runId }),
-  scanCancel: (runId: string) => cmd<void>('scan_cancel', { run_id: runId }),
-  scanResult: (runId: string) => cmd<ScanResult | null>('scan_result', { run_id: runId }),
+    cmd<string>('scan_start', { connId, options }),
+  scanProgress: (runId: string) => cmd<ScanProgress>('scan_progress', { runId }),
+  scanCancel: (runId: string) => cmd<void>('scan_cancel', { runId }),
+  scanResult: (runId: string) => cmd<ScanResult | null>('scan_result', { runId }),
 } as const;
 
 export type ApiName = keyof typeof api;

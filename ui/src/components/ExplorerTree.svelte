@@ -41,6 +41,10 @@ async function toggleSchema(schema: string): Promise<void> {
   }
 }
 
+function fullName(tbl: TableInfo): string {
+  return `${tbl.schema}.${tbl.name}`;
+}
+
 function openColumns(schema: string, table: string): void {
   const connId = store.activeConnectionId;
   if (!connId) return;
@@ -85,18 +89,17 @@ function openColumns(schema: string, table: string): void {
               {:else if tablesBySchema[schema].length === 0}
                 <div class="dim" style="padding-left:16px">{t(store.lang, 'no_tables')}</div>
               {/if}
-              {#each tablesBySchema[schema] ?? [] as tbl (tbl.schema + '.' + tbl.name)}
-                {@const full = `${tbl.schema}.${tbl.name}`}
+              {#each tablesBySchema[schema] ?? [] as tbl (fullName(tbl))}
                 <div class="tree-row">
                   <input
                     type="checkbox"
-                    checked={store.scanTargets.includes(full)}
-                    onchange={() => store.toggleScanTarget(full)}
+                    checked={store.scanTargets.includes(fullName(tbl))}
+                    onchange={() => store.toggleScanTarget(fullName(tbl))}
                     title={t(store.lang, 'add_target')}
                   />
                   <span
                     class="tree-name"
-                    title={tbl.comment ?? full}
+                    title={tbl.comment ?? fullName(tbl)}
                     onclick={() => openColumns(tbl.schema, tbl.name)}
                   >
                     {tbl.kind === 'VIEW' ? '👁' : '🗋'} {tbl.name}

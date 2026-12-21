@@ -73,6 +73,9 @@ function fmtSize(bytes: number): string {
   if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`;
   return `${bytes} B`;
 }
+
+// catalog cards pre-combined with any in-flight download progress
+const cards = $derived(catalog.map((m) => ({ m, dl: modelDownload(m) })));
 </script>
 
 <div>
@@ -80,8 +83,7 @@ function fmtSize(bytes: number): string {
 
   <div class="section-title">{t(store.lang, 'catalog')}</div>
   <div class="card-grid">
-    {#each catalog as m (m.key)}
-      {@const dl = modelDownload(m)}
+    {#each cards as { m, dl } (m.key)}
       <div class="card">
         <div class="row" style="justify-content:space-between">
           <strong>{m.display_name}</strong>
@@ -121,7 +123,7 @@ function fmtSize(bytes: number): string {
   {:else}
     <table class="grid-table">
       <thead>
-        <tr><th>{t(store.lang, 'name')}</th><th>kind</th><th>size</th><th>{t(store.lang, 'download')}</th><th /></tr>
+        <tr><th>{t(store.lang, 'name')}</th><th>kind</th><th>size</th><th>{t(store.lang, 'download')}</th><th></th></tr>
       </thead>
       <tbody>
         {#each installed as im (im.key)}
@@ -165,7 +167,7 @@ function fmtSize(bytes: number): string {
       <div class="dim mt">—</div>
     {:else}
       <table class="grid-table mt">
-        <thead><tr><th>id</th><th>tag</th><th>downloads</th><th>likes</th><th /></tr></thead>
+        <thead><tr><th>id</th><th>tag</th><th>downloads</th><th>likes</th><th></th></tr></thead>
         <tbody>
           {#each hubResults as hm (hm.id)}
             <tr>

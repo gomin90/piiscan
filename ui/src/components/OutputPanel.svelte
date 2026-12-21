@@ -18,7 +18,7 @@ function ts(ms: number): string {
 <div class="output-panel" class:collapsed={!store.outputOpen}>
   <div class="output-head" onclick={() => (store.outputOpen = !store.outputOpen)}>
     <span>{store.outputOpen ? '▾' : '▸'} {t(store.lang, 'output')}</span>
-    <span class="spacer" />
+    <span class="spacer"></span>
     <button
       class="btn btn-sm"
       onclick={(e) => {

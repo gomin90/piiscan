@@ -9,17 +9,21 @@ export interface ConnectionConfig {
   kind: ConnectionKind;
   host?: string;
   port?: number;
-  user?: string;
+  /** Rust field name is `username` (serde snake_case over IPC). */
+  username?: string;
   password?: string;
-  database: string;
-  path?: string;
-  options?: Record<string, unknown>;
+  database?: string;
+  /** Rust field name is `sqlite_path`. */
+  sqlite_path?: string;
+  created_at?: string;
 }
 
 export interface TestResult {
   ok?: boolean;
-  message?: string;
-  version?: string;
+  /** Rust: server_version (Option<String>). */
+  server_version?: string;
+  /** Rust: latency_ms (u128). */
+  latency_ms?: number;
   error?: string;
   [key: string]: unknown;
 }

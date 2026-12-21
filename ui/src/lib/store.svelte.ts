@@ -2,10 +2,10 @@
 // Also registers the single global Tauri event listener (model download progress).
 import { listen } from '@tauri-apps/api/event';
 import { api } from './tauri';
+import type { Lang } from './i18n';
 import type {
   ConnectionConfig,
   DownloadProgress,
-  Lang,
   ScanOptions,
   ScanProgress,
   ScanResult,

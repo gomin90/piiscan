@@ -6,6 +6,8 @@ import type { ScanResult, ScanStatus } from '../lib/types';
 
 let { result }: { result: ScanResult | null | undefined } = $props();
 
+const s = $derived(result?.summary);
+
 function statusTone(status: ScanStatus | string): 'dim' | 'accent' | 'ok' | 'warn' | 'error' {
   switch (status) {
     case 'done': return 'ok';
@@ -26,10 +28,9 @@ function fmtDur(ms: number): string {
 </script>
 
 <div>
-  {#if !result}
+  {#if !result || !s}
     <div class="empty-hint">{t(store.lang, 'no_results')}</div>
   {:else}
-    {@const s = result.summary}
     <h2 style="margin-top:0">{t(store.lang, 'results')} · <span class="mono dim">{s.run_id}</span></h2>
 
     <div class="summary-grid">
