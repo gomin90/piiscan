@@ -53,6 +53,15 @@
 - `npm run build` = `vite build && npm run check:no-mock` → 릴리즈 빌드가 목업 유출로 **자동 실패**. 양성(주입 시 exit 1, 2 hits 감지)/음성(정상 빌드 4개 파일 통과) 테스트 완료.
 - 목업 유입 경로 자체도 차단됨: 픽스처는 `ui/mock/`(public 아님) + vite 미들웨어는 `apply: 'serve'` (dev 서버 전용), dev-mock은 DEV+무-Tauri 게이트 뒤 dynamic import → 프로덕션 번들에서 트리셰이킹.
 
+## HF 검색 결과 다운로드 — 구현 완료 (2026-12-21)
+- 배경: "검색은 되는데 다운로드는 어떻게?" → 검색 결과 행에 "파일 목록" 버튼 + picker 추가 (기존엔 "v0.2 예정" 텍스트만 표시).
+- Rust: `models_hf_files(repo)` / `models_download_repo(repo, files, kind, display_name?)` 신규 Tauri 명령 (crates/app/src/main.rs). 코어의 `ModelManager::hf_files`/`download_repo_files`는 이미 구현돼 있었음 — 미배선만 해결. 진행률 이벤트는 카탈로그 다운로드와 동일(`piiscan://model-download`).
+- UI: ModelsView picker 카드 — 파일 크기 오름차순 체크박스 목록(스크롤), NER/Judge 종류 선택, 선택 총 크기 표시, 진행률 바, 완료 시 설치된 모델 테이블 갱신 + picker 닫힘. dev-mock 패리티(2케이스), i18n `download_selected`, types `HubFileInfo`, tauri.ts api 2건 추가.
+- 검증: cargo check/build exit 0 · svelte-check 0 errors · `npm run build`+mock 가드 통과 · 브라우저 E2E(검색→파일 목록→2파일 체크→선택 다운로드→설치 테이블 행 + 출력 로그) 통과.
+- **실다운로드 증빙**: `PIISCAN_HOME=/tmp/piiscan-dl-probe piiscan-cli models download korean-ner-electra-onnx` → 실HF에서 450,507,675B受信 + sha256 `c0c6eb44…` + models.json 기록(source=catalog). 참고: 카탈로그 size_hint "~50 MB"가 실제 450MB — 문서 보정 후보(사소).
+- 실앱(/tmp/PiiScan.app)은 신규 바이너리로 재기동 완료 → 앱 내에서도 picker 동작. 브라우저(1420)는 여전히 dev-mock(스테이터스바 배지 표시), Tauri 셸에서는 목업 미설치.
+- spec-ui.md 동기화: 명령 2건 + HubFileInfo 타입 + §3 검색 결과 다운로드 문구.
+
 ## 로컬 환경 메모
 - cargo: `$HOME/.cargo/bin/cargo` (PATH에 직접 넣어서 사용)
 - GUI 로컬 실행: `cd ui && npm run dev` (port 1420). **Tauri 없이 브라우저로 열면 dev-mock(`src/lib/dev-mock.ts`)이 자동 설치되어 모든 기능이 클릭 가능** (DEV 전용, 프로덕션 번들 제외). 수동 목업 주입은 불필요해짐

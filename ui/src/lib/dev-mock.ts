@@ -13,6 +13,7 @@ import type {
   CatalogModel,
   ColumnInfo,
   ConnectionConfig,
+  HubFileInfo,
   HubModel,
   InstalledModel,
   ScanResult,
@@ -199,6 +200,33 @@ async function invoke(cmd: string, args?: Args): Promise<unknown> {
         { id: `${q}-judge-8b`, downloads: 6789, likes: 17, pipeline_tag: 'text-generation', description: 'Judge LLM demo hit' },
       ];
       return hits;
+    }
+    case 'models_hf_files': {
+      return [
+        { rfilename: 'config.json', size: 1187 },
+        { rfilename: 'README.md', size: 4200 },
+        { rfilename: 'tokenizer.json', size: 2100000 },
+        { rfilename: 'model.safetensors', size: 1300000000 },
+      ] satisfies HubFileInfo[];
+    }
+    case 'models_download_repo': {
+      const repo = String(args?.['repo'] ?? '');
+      const files = (args?.['files'] as string[]) ?? [];
+      const kind = (args?.['kind'] as InstalledModel['kind']) ?? 'ner_onnx';
+      const displayName = (args?.['displayName'] as string) || repo;
+      const im: InstalledModel = {
+        key: repo.replace(/\//g, '__').toLowerCase(),
+        repo,
+        file: files[0] ?? '',
+        files,
+        display_name: displayName,
+        kind,
+        size_bytes: files.length * 325000000,
+        installed_at: new Date().toISOString(),
+        source: 'hf',
+      };
+      state.installed = [...state.installed, im];
+      return im;
     }
 
     // ---- settings / AI ----

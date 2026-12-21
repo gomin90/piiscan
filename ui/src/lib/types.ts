@@ -89,6 +89,11 @@ export interface HubModel {
   description?: string;
 }
 
+export interface HubFileInfo {
+  rfilename: string;
+  size: number | null;
+}
+
 export interface Settings {
   language: 'ko' | 'en';
   scan_batch_size: number;

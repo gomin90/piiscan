@@ -5,7 +5,7 @@ import { t } from '../lib/i18n';
 import Badge from './Badge.svelte';
 import ProgressBar from './ProgressBar.svelte';
 import Icon from './Icon.svelte';
-import type { CatalogModel, HubModel, InstalledModel } from '../lib/types';
+import type { CatalogModel, HubFileInfo, HubModel, InstalledModel } from '../lib/types';
 
 let catalog = $state<CatalogModel[]>([]);
 let installed = $state<InstalledModel[]>([]);
@@ -66,6 +66,63 @@ async function onSearch(): Promise<void> {
   } catch (e) {
     store.error(e, 'models_search');
     hubResults = null;
+  }
+}
+
+// ---- HF search-result download picker (arbitrary repos) ----
+let pickerRepo = $state<string | null>(null);
+let pickerFiles = $state<HubFileInfo[] | null>(null);
+let pickerSel = $state<string[]>([]);
+let pickerKind = $state<'ner_onnx' | 'judge_gguf'>('ner_onnx');
+let pickerLoading = $state(false);
+
+async function openPicker(repo: string): Promise<void> {
+  pickerRepo = repo;
+  pickerFiles = null;
+  pickerSel = [];
+  pickerLoading = true;
+  try {
+    pickerFiles = await api.modelsHfFiles(repo);
+  } catch (e) {
+    store.error(e, 'models_hf_files');
+    pickerRepo = null;
+  } finally {
+    pickerLoading = false;
+  }
+}
+
+function closePicker(): void {
+  pickerRepo = null;
+  pickerFiles = null;
+  pickerSel = [];
+}
+
+function toggleFile(f: string): void {
+  pickerSel = pickerSel.includes(f) ? pickerSel.filter((x) => x !== f) : [...pickerSel, f];
+}
+
+const pickerTotal = $derived(
+  (pickerFiles ?? [])
+    .filter((f) => pickerSel.includes(f.rfilename))
+    .reduce((s, f) => s + (f.size ?? 0), 0),
+);
+
+async function downloadPicked(): Promise<void> {
+  if (!pickerRepo || pickerSel.length === 0) return;
+  try {
+    store.info(`models_download_repo → ${pickerRepo}`);
+    const fallback = pickerRepo.split('/').pop() ?? pickerRepo;
+    await api.modelsDownloadRepo({
+      repo: pickerRepo,
+      files: pickerSel,
+      kind: pickerKind,
+      displayName: fallback,
+    });
+    installed = await api.modelsInstalled();
+    store.info(`installed: ${pickerRepo}`);
+    closePicker();
+  } catch (e) {
+    store.error(e, 'models_download_repo');
   }
 }
 
@@ -176,11 +233,65 @@ const cards = $derived(catalog.map((m) => ({ m, dl: modelDownload(m) })));
               <td>{hm.pipeline_tag ?? '—'}</td>
               <td class="mono">{hm.downloads}</td>
               <td class="mono">{hm.likes}</td>
-              <td class="dim">{t(store.lang, 'planned_v02')}</td>
+              <td>
+                <button class="btn btn-sm" onclick={() => void openPicker(hm.id)}>
+                  <Icon name="folder" size={12} /> {t(store.lang, 'files')}
+                </button>
+              </td>
             </tr>
           {/each}
         </tbody>
       </table>
     {/if}
+  {/if}
+
+  {#if pickerRepo}
+    <div class="card mt">
+      <div class="row" style="justify-content:space-between">
+        <strong class="mono">{pickerRepo}</strong>
+        <button class="btn btn-sm" onclick={closePicker} title={t(store.lang, 'close')}>
+          <Icon name="close" size={12} />
+        </button>
+      </div>
+      {#if pickerLoading}
+        <div class="dim mt">…</div>
+      {:else if pickerFiles}
+        <div class="mt" style="max-height:240px;overflow:auto">
+          {#each [...pickerFiles].sort((a, b) => (a.size ?? 0) - (b.size ?? 0)) as f (f.rfilename)}
+            <label class="row" style="gap:6px;cursor:pointer">
+              <input
+                type="checkbox"
+                checked={pickerSel.includes(f.rfilename)}
+                onchange={() => toggleFile(f.rfilename)}
+              />
+              <span class="mono" style="font-size:11px">{f.rfilename}</span>
+              <span class="dim mono" style="font-size:11px;margin-left:auto">{fmtSize(f.size ?? 0)}</span>
+            </label>
+          {/each}
+        </div>
+        <div class="row mt" style="gap:8px;flex-wrap:wrap">
+          <select class="input" bind:value={pickerKind}>
+            <option value="ner_onnx">{t(store.lang, 'ner_model')}</option>
+            <option value="judge_gguf">{t(store.lang, 'judge_llm')}</option>
+          </select>
+          <span class="dim">{pickerSel.length} files · {fmtSize(pickerTotal)}</span>
+          <button
+            class="btn btn-primary btn-sm"
+            disabled={pickerSel.length === 0}
+            onclick={() => void downloadPicked()}
+          >
+            <Icon name="download" size={12} /> {t(store.lang, 'download_selected')}
+          </button>
+        </div>
+        {#each Object.entries(store.downloads) as [file, d] (file)}
+          <div class="mt">
+            <ProgressBar
+              value={d.total > 0 ? (d.downloaded / d.total) * 100 : 0}
+              label={`${t(store.lang, 'downloading')}: ${d.file} (${fmtSize(d.downloaded)}/${fmtSize(d.total ?? 0)})`}
+            />
+          </div>
+        {/each}
+      {/if}
+    </div>
   {/if}
 </div>

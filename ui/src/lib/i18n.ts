@@ -54,6 +54,7 @@ const dict: Record<string, Entry> = {
   set_as_ner: { ko: 'NER 모델로 지정', en: 'Set as NER model' },
   not_runnable: { ko: '현재 버전에서 실행 불가', en: 'Not runnable in this version' },
   planned_v02: { ko: 'v0.2 예정', en: 'Planned for v0.2' },
+  download_selected: { ko: '선택 다운로드', en: 'Download selected' },
   recommended: { ko: '★ 추천', en: '★ Recommended' },
   ner_model: { ko: 'NER 모델', en: 'NER model' },
   judge_llm: { ko: 'Judge LLM', en: 'Judge LLM' },

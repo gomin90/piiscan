@@ -51,6 +51,8 @@ GUI가 기본 인터페이스다 (CLI는 보조).
 - `models_download(key: string) -> InstalledModel` (진행률 이벤트: `piiscan://model-download`, payload `DownloadProgress{file,downloaded,total}`)
 - `models_remove(key) -> boolean`
 - `models_search(query: string) -> HubModel[]`
+- `models_hf_files(repo: string) -> HubFileInfo[]` (HF repo 파일 목록)
+- `models_download_repo(repo: string, files: string[], kind: "ner_onnx"|"judge_gguf", display_name?: string) -> InstalledModel` (임의 repo 선택 파일 다운로드 — 진행률 이벤트는 `models_download`와 동일)
 - `settings_get() -> Settings`, `settings_save(settings) -> void`
 - `ai_status() -> AiStatus`
 - `scan_start(conn_id: string, options: ScanOptions) -> run_id: string`
@@ -64,6 +66,7 @@ GUI가 기본 인터페이스다 (CLI는 보조).
 - CatalogModel: `{key, repo, display_name, kind: "ner_onnx"|"judge_gguf", files: string[], size_hint, min_ram_gb, license, languages: string[], recommended, runnable, purpose_ko, purpose_en, notes_ko}`
 - InstalledModel: `{key, repo, file, files, display_name, kind, size_bytes, sha256?, installed_at, source}`
 - HubModel: `{id, downloads, likes, pipeline_tag?, description?}`
+- HubFileInfo: `{rfilename, size?}`
 - Settings: `{language: "ko"|"en", scan_batch_size, scan_max_rows, scan_sample_rate, keep_detail_hits, keep_detail_samples, ai_enabled, ai_review_mode: "selective"|"all"|"none", ai_max_reviews_per_run, ai_cell_batch_size, active_judge_model?, active_ner_model?}`
 - AiStatus: `{enabled, judge_backend, judge_model?, ner_backend, ner_model?, notes: string[]}`
 - ScanOptions(너가 구성): `{targets: {schema, table, key_column?}[], run_name?}`
@@ -112,7 +115,7 @@ CSS 변수로: `--bg:#1e1e1e --sidebar:#252526 --activity:#333333 --border:#3c3c
 - 카탈로그 카드 그리드: display_name, kind 라벨(NER 모델/Judge LLM), size_hint, license, languages, recommended 배지(★ 추천), purpose_ko, notes_ko, HF 링크(url은 `https://huggingface.co/<repo>`), `다운로드` 버튼(runnable=false면 비활성+툴팁).
 - 다운로드 중: 카드에 진행률(이벤트 `piiscan://model-download` 리슨, downloaded/total).
 - 설치된 모델 목록: verify 상태는 표시 생략(MVP), 삭제 버튼, "판정 모델로 지정"/"NER 모델로 지정" 버튼 → settings의 active_judge_model/active_ner_model 갱신 후 settings_save.
-- HF 검색: 입력 → models_search → 결과 리스트(id, downloads, likes) → 각 항목에 "파일 목록" → 체크박스로 파일 선택 → 다운로드(models_download는 카탈로그 전용이므로 임의 repo는 MVP 제외, 표시만 "v0.2 예정").
+- HF 검색: 입력 → models_search → 결과 리스트(id, downloads, likes) → 각 항목에 "파일 목록" 버튼 → models_hf_files로 파일 목록(크기 오름차순, 스크롤) → 체크박스 파일 선택 + 종류(NER/Judge) 선택 → models_download_repo로 다운로드(진행률은 카탈로그와 동일 이벤트, 완료 시 설치된 모델 목록 갱신). (2026-12-21 구현: 원래 "v0.2 예정"이던 임의 repo 다운로드 선행 반영)
 ### 4) 설정
 - 설정 폼 전 항목 + 저장. 언어 토글(ko/en)은 라벨 문자열만 (i18n 테이블을 `src/lib/i18n.ts`에 ko/en 2종).
 - AI 상태 패널: ai_status() 표시(백엔드, 모델, notes 목록). "추론 런타임은 v0.2" 안내문구 자동 포함됨.

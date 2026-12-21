@@ -64,6 +64,8 @@ fn main() {
             models_download,
             models_remove,
             models_search,
+            models_hf_files,
+            models_download_repo,
             settings_get,
             settings_save,
             ai_status,
@@ -214,6 +216,43 @@ async fn models_search(state: State<'_, AppState>, query: String) -> Result<Vec<
     state
         .models
         .search_hf(&query, 20)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// File list of an HF repo — feeds the search-result download picker.
+#[tauri::command]
+async fn models_hf_files(
+    state: State<'_, AppState>,
+    repo: String,
+) -> Result<Vec<piiscan_core::models::hub::HubFileInfo>, String> {
+    state
+        .models
+        .hf_files(&repo)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Download selected files from an arbitrary HF repo (search-result install).
+/// Emits the same `piiscan://model-download` progress events as catalog downloads.
+#[tauri::command]
+async fn models_download_repo(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repo: String,
+    files: Vec<String>,
+    kind: piiscan_core::models::catalog::ModelKind,
+    display_name: Option<String>,
+) -> Result<InstalledModel, String> {
+    let dn = display_name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| repo.clone());
+    state
+        .models
+        .download_repo_files(&repo, &files, kind, &dn, &|p| {
+            let _ = app.emit("piiscan://model-download", &p);
+        })
         .await
         .map_err(|e| e.to_string())
 }

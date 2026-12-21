@@ -5,6 +5,7 @@ import type {
   AiStatus,
   CatalogModel,
   ConnectionConfig,
+  HubFileInfo,
   HubModel,
   InstalledModel,
   ScanOptions,
@@ -41,6 +42,13 @@ export const api = {
   modelsDownload: (key: string) => cmd<InstalledModel>('models_download', { key }),
   modelsRemove: (key: string) => cmd<boolean>('models_remove', { key }),
   modelsSearch: (query: string) => cmd<HubModel[]>('models_search', { query }),
+  modelsHfFiles: (repo: string) => cmd<HubFileInfo[]>('models_hf_files', { repo }),
+  modelsDownloadRepo: (p: {
+    repo: string;
+    files: string[];
+    kind: 'ner_onnx' | 'judge_gguf';
+    displayName: string;
+  }) => cmd<InstalledModel>('models_download_repo', p),
 
   // Settings / AI
   settingsGet: () => cmd<Settings>('settings_get'),
