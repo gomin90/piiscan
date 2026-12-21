@@ -99,6 +99,11 @@ const dict: Record<string, Entry> = {
   active_ner: { ko: '활성 NER 모델', en: 'Active NER model' },
   none_selected: { ko: '(없음)', en: '(none)' },
   collapse_all: { ko: '모두 접기', en: 'Collapse all' },
+  dev_mock: { ko: '목업 데이터', en: 'MOCK DATA' },
+  dev_mock_hint: {
+    ko: 'Tauri 셸이 없는 브라우저 개발 모드 — 모든 데이터는 내장 목업(dev-mock)입니다',
+    en: 'Browser dev mode without the Tauri shell — all data comes from the built-in dev mock',
+  },
   wm_sub: { ko: '데이터베이스 프라이버시 스캐너', en: 'Privacy scanner for databases' },
   wm_hint_targets: { ko: '트리에서 테이블을 체크해 스캔 대상을 선택하세요', en: 'Check tables in the tree to pick scan targets' },
   wm_hint_scan: { ko: '스캔 탭에서 옵션을 조정하고 스캔을 시작하세요', en: 'Adjust options in Scan and start a run' },

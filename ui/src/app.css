@@ -153,6 +153,7 @@ button { font: inherit; color: inherit; }
 .statusbar .msg-ok { color: #d7ffd8; }
 .statusbar .msg-warn { color: #ffe9a8; }
 .statusbar .msg-error { color: #ffd0d0; }
+.statusbar .mock { background: rgba(0, 0, 0, 0.28); color: #ffe9a8; }
 
 /* ---------- output panel ---------- */
 .output-panel {

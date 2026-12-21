@@ -146,3 +146,21 @@ impl Default for HubClient {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Live network test against the real HF API.
+    /// Run explicitly: cargo test -p piiscan-core --lib -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore = "requires network"]
+    async fn hf_search_live() {
+        let client = HubClient::new();
+        let hits = client.search("korean ner", 5).await.expect("live search failed");
+        assert!(!hits.is_empty(), "HF returned no models");
+        for h in &hits {
+            println!("{} · downloads={} · likes={}", h.id, h.downloads, h.likes);
+        }
+    }
+}

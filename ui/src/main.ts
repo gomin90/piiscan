@@ -1,5 +1,6 @@
 import { mount } from 'svelte';
 import App from './App.svelte';
+import { store } from './lib/store.svelte';
 import './app.css';
 
 async function bootstrap(): Promise<void> {
@@ -10,6 +11,7 @@ async function bootstrap(): Promise<void> {
   if (!hasTauri && import.meta.env.DEV) {
     const { installDevMock } = await import('./lib/dev-mock');
     installDevMock();
+    store.devMock = true; // surface a visible MOCK indicator in the status bar
   }
   mount(App, { target: document.getElementById('app')! });
 }

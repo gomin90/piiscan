@@ -10,6 +10,11 @@ const progressText = $derived(
 </script>
 
 <footer class="statusbar">
+  {#if store.devMock}
+    <span class="status-item mock" title={t(store.lang, 'dev_mock_hint')}>
+      <Icon name="warning" size={12} /> {t(store.lang, 'dev_mock')}
+    </span>
+  {/if}
   {#if store.statusMessage}
     <span class="status-item msg-{store.statusMessage.kind}">
       <Icon

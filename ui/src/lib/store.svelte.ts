@@ -67,6 +67,8 @@ class Store {
   logs = $state<LogEntry[]>([]);
   statusMessage = $state<StatusMessage | null>(null);
   lang = $state<Lang>('ko');
+  /** True when running without the Tauri shell (browser dev fallback IPC). */
+  devMock = $state(false);
 
   // --- Data state ---
   connections = $state<ConnectionConfig[]>([]);
