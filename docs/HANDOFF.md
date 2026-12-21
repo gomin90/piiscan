@@ -69,6 +69,12 @@
 - 검증: before/after 스크린샷(1440×900), 검색 탭 E2E 재통과(검색→파일 목록→picker), svelte-check 0 errors. 실앱은 vite HMR로 자동 반영됨.
 - 다음 UX 패스 후보: Settings/Result/Scan 뷰 동일 패턴 점검(필요 시 탭/접기 섹션), 출력 패널 기본 높이, `class:active` deprecated warning → Svelte 5 배열 class form 정리(기존 코드 전반).
 
+## 릴리즈 v0.8.1 (2026-12-21)
+- 태그 `v0.8.1` push (main `538d054`) → release.yml 3-OS 매트릭스 (run 50853991198), CI run (main) 50853986583.
+- 범위(v0.8.0 이후 전부): UI VS Code Dark+ 패스, dev-mock + 릴리즈 가드(check:no-mock), HF 검색 결과 다운로드(models_hf_files/models_download_repo + picker), Models 인뷰 탭, StatusBar 버전 동적화(package.json), null-able IPC 타입, /mock 미들웨어 수정.
+- 게이트: cargo fmt ✓, clippy CI-parity(exit 0) ✓, cargo test 26+2 ✓, svelte-check 0 errors ✓, build+mock 가드 ✓.
+- 참고: 로컬 clippy 1.100의 신규 린트 15건은 **기존 코드**(prompt/metadata/stream/checksums/hll/lib doc-link 등) — CI는 `-D warnings` 미사용이라 green. 정리는 별도 후보(`-D warnings` 게이트를 넣을 거면 이때 정리).
+
 ## 로컬 환경 메모
 - cargo: `$HOME/.cargo/bin/cargo` (PATH에 직접 넣어서 사용)
 - GUI 로컬 실행: `cd ui && npm run dev` (port 1420). **Tauri 없이 브라우저로 열면 dev-mock(`src/lib/dev-mock.ts`)이 자동 설치되어 모든 기능이 클릭 가능** (DEV 전용, 프로덕션 번들 제외). 수동 목업 주입은 불필요해짐
