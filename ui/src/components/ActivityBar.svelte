@@ -14,8 +14,7 @@ const items: { view: ActivityView; icon: string; label: string }[] = [
 <nav class="activitybar">
   {#each items as item (item.view)}
     <button
-      class="activity-btn"
-      class:active={store.activity === item.view}
+      class="activity-btn {store.activity === item.view ? 'active' : ''}"
       title={t(store.lang, item.label)}
       onclick={() => store.selectActivity(item.view)}
     >
@@ -24,8 +23,7 @@ const items: { view: ActivityView; icon: string; label: string }[] = [
   {/each}
   <span class="activity-spacer"></span>
   <button
-    class="activity-btn"
-    class:active={store.activity === 'settings'}
+    class="activity-btn {store.activity === 'settings' ? 'active' : ''}"
     title={t(store.lang, 'settings')}
     onclick={() => store.selectActivity('settings')}
   >

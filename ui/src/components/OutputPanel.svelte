@@ -16,10 +16,10 @@ function ts(ms: number): string {
 }
 </script>
 
-<div class="output-panel" class:collapsed={!store.outputOpen}>
+<div class="output-panel {store.outputOpen ? '' : 'collapsed'}">
   <div class="output-head">
     <div class="panel-tabs">
-      <button class="panel-tab" class:active={store.outputOpen} onclick={() => (store.outputOpen = true)}>
+      <button class="panel-tab {store.outputOpen ? 'active' : ''}" onclick={() => (store.outputOpen = true)}>
         <Icon name="info" size={14} /> {t(store.lang, 'output')}
       </button>
     </div>

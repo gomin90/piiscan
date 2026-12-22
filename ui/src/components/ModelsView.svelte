@@ -154,13 +154,13 @@ const cards = $derived(catalog.map((m) => ({ m, dl: modelDownload(m) })));
   <h2 class="view-title">{t(store.lang, 'models')}</h2>
 
   <div class="panel-tabs view-tabs">
-    <button class="panel-tab" class:active={modelsTab === 'catalog'} onclick={() => (modelsTab = 'catalog')}>
+    <button class="panel-tab {modelsTab === 'catalog' ? 'active' : ''}" onclick={() => (modelsTab = 'catalog')}>
       {t(store.lang, 'catalog')} <span class="dim">({catalog.length})</span>
     </button>
-    <button class="panel-tab" class:active={modelsTab === 'installed'} onclick={() => (modelsTab = 'installed')}>
+    <button class="panel-tab {modelsTab === 'installed' ? 'active' : ''}" onclick={() => (modelsTab = 'installed')}>
       {t(store.lang, 'installed')} <span class="dim">({installed.length})</span>
     </button>
-    <button class="panel-tab" class:active={modelsTab === 'search'} onclick={() => (modelsTab = 'search')}>
+    <button class="panel-tab {modelsTab === 'search' ? 'active' : ''}" onclick={() => (modelsTab = 'search')}>
       {t(store.lang, 'hf_search')}
     </button>
   </div>

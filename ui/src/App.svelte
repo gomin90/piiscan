@@ -95,7 +95,7 @@ function toggleColsTarget(): void {
         {:else if activeTab.kind === 'columns'}
           {#if colsTarget}
             <div class="row" style="margin-bottom:10px">
-              <button class="btn btn-sm" class:btn-primary={colsSelected} onclick={toggleColsTarget}>
+              <button class="btn btn-sm {colsSelected ? 'btn-primary' : ''}" onclick={toggleColsTarget}>
                 <Icon name={colsSelected ? 'check' : 'plus'} size={12} />
                 {t(store.lang, colsSelected ? 'remove_target_cols' : 'add_target_cols')}
               </button>
