@@ -129,6 +129,17 @@ async function downloadPicked(): Promise<void> {
   }
 }
 
+function fmtDt(iso: string): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  return d.toLocaleString(store.lang === 'ko' ? 'ko-KR' : 'en-US', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 function fmtSize(bytes: number): string {
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
   if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`;
@@ -178,7 +189,7 @@ const cards = $derived(catalog.map((m) => ({ m, dl: modelDownload(m) })));
             />
           </div>
         {:else}
-          <div class="row mt">
+          <div class="row mt card-foot">
             <button
               class="btn btn-primary btn-sm"
               disabled={!m.runnable}
@@ -199,15 +210,20 @@ const cards = $derived(catalog.map((m) => ({ m, dl: modelDownload(m) })));
   {:else}
     <table class="grid-table">
       <thead>
-        <tr><th>{t(store.lang, 'name')}</th><th>kind</th><th>size</th><th>{t(store.lang, 'download')}</th><th></th></tr>
+        <tr><th>{t(store.lang, 'name')}</th><th>{t(store.lang, 'kind')}</th><th>{t(store.lang, 'size')}</th><th>{t(store.lang, 'installed_at')}</th><th></th></tr>
       </thead>
       <tbody>
         {#each installed as im (im.key)}
           <tr>
-            <td class="mono">{im.display_name}</td>
+            <td class="mono">
+              {im.display_name}
+              {#if store.settings?.active_judge_model === im.key || store.settings?.active_ner_model === im.key}
+                <Badge text={t(store.lang, 'in_use')} tone="ok" />
+              {/if}
+            </td>
             <td><Badge text={im.kind === 'ner_onnx' ? 'NER' : 'JUDGE'} tone="accent" /></td>
             <td class="mono">{fmtSize(im.size_bytes)}</td>
-            <td class="mono dim">{im.installed_at}</td>
+            <td class="mono dim">{fmtDt(im.installed_at)}</td>
             <td>
               <span class="row">
                 <button class="btn btn-sm" disabled title={t(store.lang, 'ai_not_supported')} onclick={() => void setActive('judge', im.key)}>
@@ -233,24 +249,29 @@ const cards = $derived(catalog.map((m) => ({ m, dl: modelDownload(m) })));
     <input
       class="input"
       style="max-width:360px"
-      placeholder={t(store.lang, 'search')}
+      placeholder={t(store.lang, 'search_ph')}
       bind:value={hubQuery}
       onkeydown={(e) => e.key === 'Enter' && void onSearch()}
     />
-    <button class="btn" onclick={() => void onSearch()}>{t(store.lang, 'search')}</button>
+    <button class="btn btn-primary" onclick={() => void onSearch()}>{t(store.lang, 'search')}</button>
   </div>
   {#if hubResults}
     {#if hubResults.length === 0}
       <div class="dim mt">—</div>
     {:else}
       <table class="grid-table mt">
-        <thead><tr><th>id</th><th>tag</th><th>downloads</th><th>likes</th><th></th></tr></thead>
+        <thead><tr><th>{t(store.lang, 'model_id')}</th><th>{t(store.lang, 'task')}</th><th>{t(store.lang, 'downloads_n')}</th><th>{t(store.lang, 'likes')}</th><th></th></tr></thead>
         <tbody>
           {#each hubResults as hm (hm.id)}
             <tr>
-              <td class="mono">{hm.id}</td>
+              <td class="mono">
+                {hm.id}
+                {#if installed.some((x) => x.repo === hm.id)}
+                  <Badge text={t(store.lang, 'installed_badge')} tone="ok" />
+                {/if}
+              </td>
               <td>{hm.pipeline_tag ?? '—'}</td>
-              <td class="mono">{hm.downloads}</td>
+              <td class="mono">{hm.downloads.toLocaleString()}</td>
               <td class="mono">{hm.likes}</td>
               <td>
                 <button class="btn btn-sm" onclick={() => void openPicker(hm.id)}>
@@ -293,7 +314,7 @@ const cards = $derived(catalog.map((m) => ({ m, dl: modelDownload(m) })));
             <option value="ner_onnx">{t(store.lang, 'ner_model')}</option>
             <option value="judge_gguf">{t(store.lang, 'judge_llm')}</option>
           </select>
-          <span class="dim">{pickerSel.length} files · {fmtSize(pickerTotal)}</span>
+          <span class="dim">{pickerSel.length} {t(store.lang, 'files_unit')} · {fmtSize(pickerTotal)}</span>
           <button
             class="btn btn-primary btn-sm"
             disabled={pickerSel.length === 0}

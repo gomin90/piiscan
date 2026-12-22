@@ -16,6 +16,18 @@ const form = $state({
 });
 
 const p = $derived(store.progress);
+
+// sync scan-option defaults with the persisted settings once (UX review:
+// 5000-vs-1000 batch default mismatch between Scan and Settings views)
+let synced = false;
+$effect(() => {
+  const s = store.settings;
+  if (!s || synced) return;
+  synced = true;
+  form.batch_size = s.scan_batch_size;
+  form.max_rows = s.scan_max_rows;
+  form.sample_rate = s.scan_sample_rate;
+});
 const pct = $derived(p && p.tables_total > 0 ? (p.tables_done / p.tables_total) * 100 : 0);
 
 function statusTone(status: string | undefined): 'dim' | 'accent' | 'ok' | 'warn' | 'error' {
@@ -54,10 +66,10 @@ function start(): void {
 
   <div class="section-title">{t(store.lang, 'scan_options')}</div>
   <div class="card" style="max-width:520px">
-    <label class="field">Mode
+    <label class="field">{t(store.lang, 'scan_mode')}
       <select class="input" onchange={(e) => (form.mode = e.currentTarget.value as ScanMode)}>
-        <option value="full" selected={form.mode === 'full'}>full</option>
-        <option value="meta_only" selected={form.mode === 'meta_only'}>meta_only</option>
+        <option value="full" selected={form.mode === 'full'}>{t(store.lang, 'mode_full')}</option>
+        <option value="meta_only" selected={form.mode === 'meta_only'}>{t(store.lang, 'mode_meta')}</option>
       </select>
     </label>
     <label class="field">{t(store.lang, 'batch_size')}
@@ -78,7 +90,7 @@ function start(): void {
       <span style="color:var(--text-dim)">— {t(store.lang, 'ai_not_supported')}</span>
     </label>
     <label class="inline">
-      <input type="checkbox" bind:checked={form.include_clean} /> include_clean
+      <input type="checkbox" bind:checked={form.include_clean} /> {t(store.lang, 'include_clean')}
     </label>
     <div class="row mt">
       <button class="btn btn-primary" disabled={store.scanning} onclick={start}>

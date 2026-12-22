@@ -2,7 +2,7 @@
 // Also registers the single global Tauri event listener (model download progress).
 import { listen } from '@tauri-apps/api/event';
 import { api } from './tauri';
-import type { Lang } from './i18n';
+import { t, type Lang } from './i18n';
 import type {
   ConnectionConfig,
   DownloadProgress,
@@ -63,7 +63,7 @@ class Store {
   activity = $state<ActivityView>('connections');
   tabs = $state<Tab[]>([]);
   activeTabId = $state<string | null>(null);
-  outputOpen = $state(true);
+  outputOpen = $state(false); // collapsed by default (UX review: reclaim vertical space)
   logs = $state<LogEntry[]>([]);
   statusMessage = $state<StatusMessage | null>(null);
   lang = $state<Lang>('ko');
@@ -115,6 +115,15 @@ class Store {
   // ---------- tabs ----------
   openTab(tab: Omit<Tab, 'id'> & { id?: string }): string {
     const id = tab.id ?? `tab-${++tabSeq}`;
+    // keep the activity bar in sync with the opened/focused tab (UX review P1)
+    const actMap: Partial<Record<TabKind, ActivityView>> = {
+      scan: 'scan',
+      models: 'models',
+      settings: 'settings',
+      result: 'results',
+    };
+    const act = actMap[tab.kind];
+    if (act) this.activity = act;
     const existing = this.tabs.find((t) => t.id === id);
     if (existing) {
       existing.title = tab.title;
@@ -276,7 +285,9 @@ class Store {
         message: '',
       };
       const scope =
-        options.tables.length === 0 ? this.tr('all_tables') : `${options.tables.length} tables`;
+        options.tables.length === 0
+          ? this.tr('all_tables')
+          : `${options.tables.length} ${t(this.lang, 'tables')}`;
       this.info(`scan_start → ${runId} (${scope})`);
       this.beginPolling(runId);
     } catch (e) {
@@ -320,17 +331,23 @@ class Store {
       const result = await api.scanResult(p.run_id);
       if (result) {
         this.scanResults = [...this.scanResults, result];
+        // identifiable title: connection + local time (UX review: run-1797 truncation)
+        const conn = result.summary.connection_label || this.activeConnection?.name || '';
+        const time = new Date().toLocaleTimeString(this.lang === 'ko' ? 'ko-KR' : 'en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
         this.openTab({
           id: `tab-result-${p.run_id}`,
           kind: 'result',
-          title: `${this.tr('results')} · ${p.run_id.slice(0, 8)}`,
+          title: `${this.tr('results')} · ${conn} ${time}`.trim(),
           payload: result,
         });
       }
       const kind: LogLevel =
         p.status === 'done' ? 'ok' : p.status === 'failed' ? 'error' : 'warn';
       this.setStatus(
-        `scan ${p.status}: ${p.rows_scanned} rows / ${p.findings_total} findings`,
+        `${t(this.lang, 'scan')} ${p.status === 'done' ? t(this.lang, 'test_ok') : p.status}: ${p.rows_scanned} ${t(this.lang, 'rows')} / ${p.findings_total} ${t(this.lang, 'findings')}`,
         kind,
       );
     } catch (e) {

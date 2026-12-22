@@ -8,7 +8,9 @@ import { version } from '../../package.json';
 
 const p = $derived(store.progress);
 const progressText = $derived(
-  p ? `${p.tables_done}/${p.tables_total} tables · ${p.rows_scanned} rows · ${p.findings_total} findings` : '',
+  p
+    ? `${p.tables_done}/${p.tables_total} ${t(store.lang, 'tables')} · ${p.rows_scanned} ${t(store.lang, 'rows')} · ${p.findings_total} ${t(store.lang, 'findings')}`
+    : '',
 );
 </script>
 
@@ -33,7 +35,7 @@ const progressText = $derived(
   <span class="spacer"></span>
   {#if p}
     <span class="status-item mono">
-      <Icon name="search" size={12} /> {p.rows_scanned} rows / {p.findings_total} hits
+      <Icon name="search" size={12} /> {p.rows_scanned} {t(store.lang, 'rows')} / {p.findings_total} {t(store.lang, 'findings')}
     </span>
   {/if}
   <span class="status-item">{t(store.lang, 'version')}: {version}</span>

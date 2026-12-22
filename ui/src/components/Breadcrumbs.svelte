@@ -22,13 +22,15 @@ const kindIconName = $derived(tab ? kindIcon[tab.kind] : 'table');
 const crumbs = $derived.by(() => {
   const t = store.activeTab;
   if (!t) return [];
+  // breadcrumbs only add value for table (columns) views; other views already
+  // show the title in tab + H1 (saves vertical space, UX review P1).
   if (t.kind === 'columns') {
     const p = t.payload as ColumnsPayload | undefined;
     if (p) return [p.schema, p.table];
     const parts = t.title.split('.');
     return parts.length === 2 ? parts : [t.title];
   }
-  return [t.title];
+  return [];
 });
 </script>
 

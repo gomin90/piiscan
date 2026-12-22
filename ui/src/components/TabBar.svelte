@@ -6,7 +6,7 @@ const kindIcon: Record<TabKind, string> = {
   columns: 'table',
   scan: 'search',
   models: 'chip',
-  settings: 'sliders',
+  settings: 'gear',
   result: 'chart',
 };
 </script>

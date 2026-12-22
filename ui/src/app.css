@@ -75,6 +75,7 @@ button { font: inherit; color: inherit; }
 }
 .activity-btn:hover { color: var(--text-bright); }
 .activity-btn.active { color: #fff; border-left-color: var(--accent); }
+.activity-spacer { flex: 1; }
 /* ---------- sidebar ---------- */
 .sidebar {
   background: var(--sidebar); border-right: 1px solid var(--border-soft);
@@ -138,9 +139,10 @@ button { font: inherit; color: inherit; }
 }
 .watermark .wm-icon { color: #303030; }
 .watermark .wm-title { font-size: 24px; font-weight: 600; color: #454545; letter-spacing: 0.5px; }
-.watermark .wm-sub { font-size: 12px; color: #5a5a5a; }
+.watermark .wm-sub { font-size: 12px; color: var(--text-dim); }
 .watermark .wm-hints { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; align-items: flex-start; }
-.watermark .wm-hint { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #5a5a5a; }
+.watermark .wm-hint { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-dim); }
+.input::placeholder { color: var(--text-dim); opacity: 1; }
 .empty-hint { color: var(--text-dim); padding: 30px; text-align: center; }
 /* ---------- status bar ---------- */
 .statusbar {
@@ -207,8 +209,8 @@ button { font: inherit; color: inherit; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn-primary { background: var(--btn); color: #fff; }
 .btn-primary:hover:not(:disabled) { background: var(--btn-hover); }
-.btn-danger { background: transparent; color: var(--error); }
-.btn-danger:hover:not(:disabled) { background: #5a1d1d; }
+.btn-danger { background: transparent; color: #f48771; border: 1px solid #6b2626; }
+.btn-danger:hover:not(:disabled) { background: #5a1d1d; color: #ffa198; }
 .btn-sm { height: 22px; padding: 0 8px; font-size: 12px; }
 
 /* ---------- inputs ---------- */
@@ -255,6 +257,8 @@ a:hover { text-decoration: underline; }
 /* ---------- cards / lists ---------- */
 .card { background: var(--sidebar); border: 1px solid var(--border); border-radius: 2px; padding: 12px; }
 .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+.card-grid .card { display: flex; flex-direction: column; }
+.card-foot { margin-top: auto; }
 .list-row {
   display: flex; align-items: center; gap: 6px; padding: 0 6px; height: 24px;
   border-radius: 2px; cursor: pointer; font-size: 13px;
@@ -307,7 +311,7 @@ a:hover { text-decoration: underline; }
 .tree-children { margin-left: 11px; padding-left: 6px; border-left: 1px solid #333333; }
 .tree-name { overflow: hidden; text-overflow: ellipsis; }
 .tree-meta { color: var(--text-faint); font-size: 11px; }
-.tree-row .tree-check { opacity: 0; }
+.tree-row .tree-check { opacity: 0.8; }
 .tree-row:hover .tree-check, .tree-row .tree-check:checked { opacity: 1; }
 .tree-row .tree-check:focus-visible { opacity: 1; }
 

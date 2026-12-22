@@ -49,6 +49,19 @@ onMount(() => {
   void store.init();
   void store.refreshAiStatus();
 });
+
+// inline "add to scan targets" action for the columns editor (UX review P0:
+// scanning flow must not bounce back to the sidebar)
+const colsPayload = $derived.by(() => {
+  const tab = store.activeTab;
+  if (!tab || tab.kind !== 'columns') return null;
+  return (tab.payload as ColumnsPayload | undefined) ?? null;
+});
+const colsTarget = $derived(colsPayload ? `${colsPayload.schema}.${colsPayload.table}` : null);
+const colsSelected = $derived(colsTarget !== null && store.scanTargets.includes(colsTarget));
+function toggleColsTarget(): void {
+  if (colsTarget) store.toggleScanTarget(colsTarget);
+}
 </script>
 
 <div class="shell">
@@ -80,6 +93,14 @@ onMount(() => {
         {:else if activeTab.kind === 'result'}
           <ResultView result={(activeTab.payload as ScanResult | null) ?? null} />
         {:else if activeTab.kind === 'columns'}
+          {#if colsTarget}
+            <div class="row" style="margin-bottom:10px">
+              <button class="btn btn-sm" class:btn-primary={colsSelected} onclick={toggleColsTarget}>
+                <Icon name={colsSelected ? 'check' : 'plus'} size={12} />
+                {t(store.lang, colsSelected ? 'remove_target_cols' : 'add_target_cols')}
+              </button>
+            </div>
+          {/if}
           {#if columnsError}
             <div class="error-box">{columnsError}</div>
           {:else if columns.length === 0}
@@ -88,8 +109,8 @@ onMount(() => {
             <table class="grid-table">
               <thead>
                 <tr>
-                  <th>#</th><th>{t(store.lang, 'name')}</th><th>type</th>
-                  <th>null</th><th>PK</th><th>max_len</th><th>comment</th>
+                  <th>#</th><th>{t(store.lang, 'name')}</th><th>{t(store.lang, 'col_type')}</th>
+                  <th>{t(store.lang, 'col_null')}</th><th>PK</th><th>{t(store.lang, 'col_maxlen')}</th><th>{t(store.lang, 'col_comment')}</th>
                 </tr>
               </thead>
               <tbody>

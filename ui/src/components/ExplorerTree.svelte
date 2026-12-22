@@ -76,6 +76,31 @@ function fullName(tbl: TableInfo): string {
   return `${tbl.schema}.${tbl.name}`;
 }
 
+// schema-level bulk select (UX review P0: multi-select must be discoverable)
+function schemaAllSelected(schema: string): boolean {
+  const tables = tablesBySchema[schema];
+  if (!tables || tables.length === 0) return false;
+  return tables.every((tbl) => store.scanTargets.includes(fullName(tbl)));
+}
+
+async function toggleSchemaAll(schema: string): Promise<void> {
+  const connId = store.activeConnectionId;
+  if (!connId) return;
+  if (!tablesBySchema[schema]) {
+    try {
+      const tables = await api.explorerTables(connId, schema);
+      tablesBySchema = { ...tablesBySchema, [schema]: tables };
+    } catch {
+      return;
+    }
+  }
+  const all = schemaAllSelected(schema);
+  for (const tbl of tablesBySchema[schema] ?? []) {
+    const fn = fullName(tbl);
+    if (all === store.scanTargets.includes(fn)) store.toggleScanTarget(fn);
+  }
+}
+
 function openColumns(schema: string, table: string): void {
   const connId = store.activeConnectionId;
   if (!connId) return;
@@ -110,6 +135,14 @@ function openColumns(schema: string, table: string): void {
       {#each schemas as schema (schema)}
         <div class="tree-node">
           <div class="tree-row" onclick={() => void toggleSchema(schema)}>
+            <input
+              class="tree-check"
+              type="checkbox"
+              checked={schemaAllSelected(schema)}
+              onclick={(e) => e.stopPropagation()}
+              onchange={() => void toggleSchemaAll(schema)}
+              title={t(store.lang, 'select_all_schema')}
+            />
             <span class="caret">
               <Icon name={expanded[schema] ? 'chevron-down' : 'chevron-right'} size={14} />
             </span>
@@ -146,9 +179,12 @@ function openColumns(schema: string, table: string): void {
                     class="tree-name"
                     onclick={() => openColumns(tbl.schema, tbl.name)}
                   >{tbl.name}</span>
-                  <Badge text={tbl.kind} tone={tbl.kind === 'VIEW' ? 'accent' : 'dim'} />
+                  <Badge
+                    text={t(store.lang, tbl.kind === 'VIEW' ? 'kind_view' : 'kind_table')}
+                    tone={tbl.kind === 'VIEW' ? 'accent' : 'dim'}
+                  />
                   {#if tbl.row_estimate !== undefined}
-                    <span class="tree-meta">~{tbl.row_estimate}</span>
+                    <span class="tree-meta">~{tbl.row_estimate} {t(store.lang, 'rows')}</span>
                   {/if}
                 </div>
               {/each}
