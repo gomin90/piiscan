@@ -69,6 +69,10 @@ pub struct LocatedFinding {
     /// Never the raw value — safe for UI/reports.
     pub masked_preview: String,
     pub finding: Finding,
+    /// AI second-pass verdict: "confirmed" (metadata matched) or "rule"
+    /// (kept rule verdict). `None` when the AI pass did not run.
+    #[serde(default)]
+    pub ai_verdict: Option<String>,
 }
 
 /// Metadata-level PII risk (no cell data read): column name/comment/type
@@ -252,8 +256,11 @@ impl ScanHandle {
                             Ok(Some((extra, notes))) => {
                                 ai_review_applied = true;
                                 ai_notes.extend(notes);
+                                // The AI pass returns the full updated finding
+                                // list (same detections, adjusted confidence +
+                                // verdict), so it replaces rather than merges.
                                 ScanTableResult {
-                                    findings: merge_findings(r.findings, extra),
+                                    findings: extra,
                                     ..r
                                 }
                             }
@@ -352,11 +359,66 @@ async fn maybe_ai_review(
     ctx: &ScanContext,
     r: &ScanTableResult,
 ) -> anyhow::Result<Option<(Vec<LocatedFinding>, Vec<String>)>> {
-    if !ctx.ai.inference_available() {
-        anyhow::bail!("AI 추론 런타임 미활성 (v0.1: 규칙 엔진만 동작)");
+    // Offline, metadata-driven second pass. It never reads raw PII — it only
+    // uses column metadata (name/type/comment) to confirm or keep rule verdicts.
+    let cols = crate::db::metadata::list_columns(ctx.kind, &ctx.pool, &r.schema, &r.table)
+        .await
+        .unwrap_or_default();
+    let meta: Vec<crate::ai::heuristic::ColumnMeta> = cols
+        .iter()
+        .map(|c| crate::ai::heuristic::ColumnMeta {
+            name: c.name.clone(),
+            data_type: c.data_type.clone(),
+            comment: c.comment.clone(),
+        })
+        .collect();
+
+    let items: Vec<crate::ai::JudgeItem> = r
+        .findings
+        .iter()
+        .enumerate()
+        .map(|(i, f)| crate::ai::JudgeItem {
+            id: i as u64,
+            column: f.column.clone(),
+            masked_value: f.masked_preview.clone(),
+            candidates: vec![f.finding.pii_type],
+            context_note: String::new(),
+        })
+        .collect();
+    if items.is_empty() {
+        return Ok(None);
     }
-    let _ = r;
-    Ok(None)
+
+    let outcomes = crate::ai::heuristic::judge(&items, &meta);
+    let mut confirmed = 0usize;
+    let mut kept = 0usize;
+    let updated: Vec<LocatedFinding> = r
+        .findings
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let mut f = f.clone();
+            match outcomes.get(i) {
+                Some(o) if o.chosen.is_some() => {
+                    confirmed += 1;
+                    f.finding.confidence = f.finding.confidence.max(o.confidence);
+                    f.finding.detail = format!("{} +ai_meta", f.finding.detail);
+                    f.ai_verdict = Some("confirmed".into());
+                }
+                _ => {
+                    kept += 1;
+                    f.ai_verdict = Some("rule".into());
+                }
+            }
+            f
+        })
+        .collect();
+
+    let notes = vec![format!(
+        "AI(heuristic) 2차 판정: {}건 확인 / {}건 규칙 유지",
+        confirmed, kept
+    )];
+    Ok(Some((updated, notes)))
 }
 
 /// Create a handle + spawn the scan on a background task.
@@ -426,6 +488,7 @@ mod tests {
                 detail: "checksum_ok".into(),
                 span: None,
             },
+            ai_verdict: None,
         }
     }
 

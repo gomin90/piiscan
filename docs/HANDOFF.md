@@ -154,3 +154,9 @@
 - OS keychain 기능 제거: `DisabledSecretStore`(get/set은 Err)를 주입 → load/save가 기존 **파일 폴백** 경로(0600 connections.json 평문)로 전환. OS 프롬프트/키체인 읽기쓰기 없음.
 - 기존에 keychain으로 마이그레이션된 비밀번호는 파일로 자동 복원되지 않으므로, 첫 저장 시 **비밀번호 1회 재입력** 필요(이후 파일에 평문 보존).
 - keyring 크레이트 의존은 유지(KeyringStore 코드는 남겨두고 미사용). 재활성화는 main.rs secret_store()만 바꾸면 됨.
+
+## AI 2차 판정 (오프라인 메타데이터 저지) 구현 (2026-12-22)
+- strata 서버 문제 → 직접 구현. `ai/heuristic.rs` 신설: `ColumnMeta`+`judge()` — 원본 PII 없이 컬럼 메타(이름/타입/주석)+후보 타입으로 확인/유지 결정(결정론적, 테스트 3건).
+- `maybe_ai_review`가 테이블 컬럼(list_columns)을 읽어 휴리스틱 저지를 돌리고, 확인된 결的是置信도 uplift + `ai_verdict`("confirmed"/"rule") 부여. 호출부는 merge 대신 갱신된 목록으로 교체.
+- UI: ScanView/SettingsView AI 체크박스·fieldset 잠금 해제, "메타데이터 기반 2차 판정(오프라인)" 힌트, ResultView에 판정 배지. i18n 추가.
+- 검증: cargo test 55+2, svelte-check 0, build 가드 통과. GGUF/ONNX 런타임은 feature 뒤로 유지.

@@ -204,6 +204,7 @@ pub async fn scan_full(
                         column: col.name.clone(),
                         masked_preview: mask_value(value, f.pii_type),
                         finding: f,
+                        ai_verdict: None,
                     });
                 }
             }

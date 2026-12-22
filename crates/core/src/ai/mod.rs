@@ -5,8 +5,8 @@
 //! v0.1 status: prompt building + answer parsing are implemented and tested
 //! ([`prompt`]); the llama.cpp (GGUF judge) and ONNX Runtime (NER) inference
 //! runtimes are wired in v0.2 behind the `ai-llama` / `ai-onnx` cargo
-//! features. Model download/verification/offline preparation works today.
 pub mod prompt;
+pub mod heuristic;
 
 use std::path::PathBuf;
 

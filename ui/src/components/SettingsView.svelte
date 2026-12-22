@@ -72,8 +72,8 @@ function num(v: string): number {
 
     <div class="section-title">{t(store.lang, 'ai_options')}</div>
     <div class="card" style="max-width:640px">
-      <p style="color:var(--text-dim);margin:0 0 8px">{t(store.lang, 'ai_not_supported')}</p>
-      <fieldset disabled style="border:none;margin:0;padding:0;min-inline-size:auto">
+      <p style="color:var(--text-dim);margin:0 0 8px">{t(store.lang, 'ai_offline_hint')}</p>
+      <fieldset style="border:none;margin:0;padding:0;min-inline-size:auto">
       <label class="inline">
         <input type="checkbox" checked={draft.ai_enabled} onchange={(e) => set('ai_enabled', e.currentTarget.checked)} /> {t(store.lang, 'enabled')}
       </label>

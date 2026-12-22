@@ -116,6 +116,11 @@ const firstOpen = $derived(
                 {t(store.lang, 'rows')} {f.row_no} · {f.column} · <strong>{f.finding.pii_type}</strong>
                 ({(f.finding.confidence * 100).toFixed(0)}%, {f.finding.detail})
                 <span class="dim">[{f.finding.source}]</span>
+                {#if f.ai_verdict === 'confirmed'}
+                  <Badge text={t(store.lang, 'ai_verdict_confirmed')} tone="ok" />
+                {:else if f.ai_verdict === 'rule'}
+                  <Badge text={t(store.lang, 'ai_verdict_rule')} tone="dim" />
+                {/if}
               </div>
             {/each}
           {/if}

@@ -90,9 +90,9 @@ function start(): void {
         oninput={(e) => (form.sample_rate = Number(e.currentTarget.value))} />
     </label>
     <label class="inline">
-      <input type="checkbox" disabled />
+      <input type="checkbox" bind:checked={form.ai_review} />
       {t(store.lang, 'ai_review_label')}
-      <span style="color:var(--text-dim)">— {t(store.lang, 'ai_not_supported')}</span>
+      <span style="color:var(--text-dim)">— {t(store.lang, 'ai_offline_hint')}</span>
     </label>
     <label class="inline">
       <input type="checkbox" bind:checked={form.include_clean} /> {t(store.lang, 'include_clean')}

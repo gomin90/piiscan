@@ -172,6 +172,8 @@ export interface LocatedFinding {
   /** Masked preview of the detected cell value (privacy::mask_value). */
   masked_preview?: string;
   finding: Finding;
+  /** AI second-pass verdict: "confirmed" | "rule" | null (pass not run). */
+  ai_verdict?: string | null;
 }
 
 export interface MetaRisk {
