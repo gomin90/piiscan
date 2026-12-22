@@ -3,6 +3,7 @@ import { store } from '../lib/store.svelte';
 import { t } from '../lib/i18n';
 import { api } from '../lib/tauri';
 import Icon from './Icon.svelte';
+import Badge from './Badge.svelte';
 import type { ConnectionConfig, TestResult } from '../lib/types';
 
 let showForm = $state(false);
@@ -11,6 +12,7 @@ let testResult = $state<TestResult | null>(null);
 let testing = $state(false);
 // edit mode: null = creating new, otherwise the connection id being edited
 let editingId = $state<string | null>(null);
+let editingHasPassword = $state(false);
 
 type Row = (typeof store.connections)[number];
 
@@ -40,6 +42,7 @@ function startEdit(row: Row): void {
     sqlite_path: row.sqlite_path ?? '',
   };
   editingId = row.id ?? null;
+  editingHasPassword = row.has_password === true;
   showForm = true;
 }
 
@@ -69,6 +72,12 @@ async function onSave(): Promise<void> {
 
 async function onTest(conn: ConnectionConfig): Promise<void> {
   if (!conn.id) return;
+  // No stored credential would just produce a cryptic server auth error —
+  // surface the real cause first.
+  if (conn.kind !== 'sqlite' && conn.has_password === false) {
+    testResult = { ok: false, error: t(store.lang, 'no_stored_password') };
+    return;
+  }
   testing = true;
   testResult = null;
   try {
@@ -127,6 +136,9 @@ async function onTest(conn: ConnectionConfig): Promise<void> {
       >
         <Icon name="database" size={14} />
         <span class="tree-name">{conn.name}</span>
+        {#if conn.kind !== 'sqlite' && conn.has_password === false}
+          <Badge text={t(store.lang, 'no_password_badge')} tone="warn" />
+        {/if}
         <span class="row-actions">
           <button
             class="icon-btn"
@@ -169,6 +181,9 @@ async function onTest(conn: ConnectionConfig): Promise<void> {
     {#if showForm}
       <div class="card mt">
         <div class="section-title">{t(store.lang, editingId ? 'edit_connection' : 'new_connection')}</div>
+        {#if editingId && isServer && !editingHasPassword}
+          <div class="warn-box">{t(store.lang, 'no_stored_password')}</div>
+        {/if}
         <label class="field">{t(store.lang, 'name')}
           <input class="input" bind:value={form.name} />
         </label>

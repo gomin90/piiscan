@@ -16,6 +16,8 @@ export interface ConnectionConfig {
   database?: string | null;
   /** Rust field name is `sqlite_path`. */
   sqlite_path?: string | null;
+  /** Whether a credential is stored (keychain/fallback). Redacted DTO only. */
+  has_password?: boolean;
   created_at?: string;
 }
 

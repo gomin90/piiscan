@@ -116,3 +116,8 @@
 - ConnectionView: 행별 연필 버튼 → startEdit(Summary 프리필, password는 IPC로 오지 않으므로 빈 값=기존 keychain 유지), 카드 제목 "커넥션 수정", password placeholder 안내, + 버튼은 새 폼 리셋, cancel=resetForm.
 - onSave: password 빈 값 → undefined (기존 시크릿 보존). i18n: edit_connection/keep_password_hint. Icon pencil 추가.
 - 검증: svelte-check 0/0, build+mock 가드. dev-mock connections_save는 id 기반 upsert(기존).
+
+## 비밀번호 미저장 가시화 (2026-12-22, 사용자 리포트 대응)
+- 원인: 최초 저장이 missing-id 버그로 실패하며 비밀번호 유실 → 이후密码 없는 레코드 저장 → 서버 auth 에러로 위장 노출. 스크럽 ***은 username 마스킹(정상).
+- 수정: ConnectionSummary.has_password 추가 → 행 "비밀번호 미저장" 배지, 테스트 시 IPC 선차단( localize된 안내), 수정 폼 warn-box. 테스트 단정 보정(has_password 부분문자 오검출).
+- 재빌드+재기동 완료. 사용자 조치: 수정→비밀번호 입력→저장→테스트.

@@ -230,6 +230,9 @@ pub struct ConnectionSummary {
     pub database: Option<String>,
     /// Not a secret; the GUI needs it to round-trip SQLite connections.
     pub sqlite_path: Option<String>,
+    /// Whether a credential is actually stored (keychain or fallback file).
+    /// Lets the UI warn instead of surfacing a cryptic server auth error.
+    pub has_password: bool,
 }
 
 impl ConnectionConfig {
@@ -243,6 +246,7 @@ impl ConnectionConfig {
             username: self.username.clone(),
             database: self.database.clone(),
             sqlite_path: self.sqlite_path.clone(),
+            has_password: self.password.is_some(),
         }
     }
 }
@@ -523,8 +527,11 @@ mod tests {
         cfg.password = Some("s3cr3t".into());
         cfg.database = Some("app".into());
         let json = serde_json::to_string(&cfg.summary()).expect("serialize summary");
-        assert!(!json.contains("password"), "password key leaked: {json}");
+        // exact-key check: `has_password` (the new flag) must not be mistaken
+        // for a leaked credential key
+        assert!(!json.contains("\"password\":"), "password key leaked: {json}");
         assert!(!json.contains("s3cr3t"), "password value leaked: {json}");
+        assert!(json.contains("\"has_password\":true"), "has_password flag missing: {json}");
         assert!(json.contains("\"name\":\"demo\""));
         assert!(json.contains("\"host\":\"db.internal\""));
         assert!(json.contains("\"username\":\"scanner\""));

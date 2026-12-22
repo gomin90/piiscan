@@ -14,6 +14,11 @@ const dict: Record<string, Entry> = {
   new_connection: { ko: '새 커넥션', en: 'New connection' },
   edit_connection: { ko: '커넥션 수정', en: 'Edit connection' },
   keep_password_hint: { ko: '비워 두면 기존 비밀번호 유지', en: 'Leave blank to keep the existing password' },
+  no_stored_password: {
+    ko: '저장된 비밀번호가 없습니다 — 커넥션 수정에서 비밀번호를 입력한 뒤 저장하세요.',
+    en: 'No stored password — edit the connection, enter the password, and save.',
+  },
+  no_password_badge: { ko: '비밀번호 미저장', en: 'no password' },
   name: { ko: '이름', en: 'Name' },
   kind: { ko: '종류', en: 'Kind' },
   host: { ko: '호스트', en: 'Host' },
