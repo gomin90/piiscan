@@ -687,4 +687,33 @@ mod tests {
             "read-only connect must not create the file"
         );
     }
+
+    #[test]
+    fn concurrent_json_writes_stay_valid() {
+        // S4 remainder: two writers (GUI + CLI analog) hammering the same path
+        // must serialize via the write lock and leave a valid file.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("store.json");
+        let a = {
+            let p = path.clone();
+            std::thread::spawn(move || {
+                for i in 0..20 {
+                    crate::config::write_json_atomic(&p, &serde_json::json!({"i": i})).expect("w1");
+                }
+            })
+        };
+        let b = {
+            let p = path.clone();
+            std::thread::spawn(move || {
+                for i in 100..120 {
+                    crate::config::write_json_atomic(&p, &serde_json::json!({"i": i})).expect("w2");
+                }
+            })
+        };
+        a.join().expect("thread a");
+        b.join().expect("thread b");
+        let json = std::fs::read_to_string(&path).expect("read");
+        serde_json::from_str::<serde_json::Value>(&json).expect("final file must be valid JSON");
+        assert!(!path.with_extension("lock").exists(), "lock must be released");
+    }
 }

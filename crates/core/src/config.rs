@@ -1,7 +1,7 @@
 //! Application configuration & persistent settings.
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -168,11 +168,49 @@ fn tmp_name_for(path: &Path) -> PathBuf {
     ))
 }
 
+/// Cross-process advisory lock around JSON writes (S4 remainder: GUI and CLI
+/// sharing one PIISCAN_HOME must not interleave writes). A sidecar
+/// `<path>.lock` file created with `create_new`; contenders wait up to ~2 s.
+/// A stale lock (crashed writer) is ignored after the timeout so one stuck
+/// process can never wedge the app permanently.
+struct WriteLock {
+    path: PathBuf,
+    held: bool,
+}
+
+impl WriteLock {
+    fn acquire(path: &Path) -> Self {
+        let lock_path = path.with_extension("lock");
+        for _ in 0..40 {
+            match std::fs::OpenOptions::new().create_new(true).write(true).open(&lock_path) {
+                Ok(mut f) => {
+                    let _ = f.write_all(std::process::id().to_string().as_bytes());
+                    return Self { path: lock_path, held: true };
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(_) => return Self { path: lock_path, held: false },
+            }
+        }
+        Self { path: lock_path, held: false }
+    }
+}
+
+impl Drop for WriteLock {
+    fn drop(&mut self) {
+        if self.held {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
 /// Atomic JSON write helper used by all stores.
 /// The temp file is unique per call and opened with `create_new(true)`; on
 /// unix it is 0o600 so credentials/settings are never world-readable between
-/// write and rename (R3).
+/// write and rename (R3). A cross-process lock serializes writers (S4).
 pub fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<()> {
+    let _lock = WriteLock::acquire(path);
     if let Some(parent) = path.parent() {
         create_dir_private(parent)?;
     }
