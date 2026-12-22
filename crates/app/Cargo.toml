@@ -24,7 +24,6 @@ tokio-stream.workspace = true
 uuid.workspace = true
 chrono.workspace = true
 tauri = { version = "2", features = [] }
-tauri-plugin-dialog = "2"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
