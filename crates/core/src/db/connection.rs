@@ -201,10 +201,9 @@ impl ConnectionConfig {
                 self.sqlite_path.as_deref().unwrap_or("?")
             ),
             _ => format!(
-                "{} [{}] {}@{}:{}/{}",
+                "{} [{}] ***@{}:{}/{}",
                 self.name,
                 self.kind.label(),
-                self.username.as_deref().unwrap_or("-"),
                 self.host.as_deref().unwrap_or("?"),
                 self.port.unwrap_or_else(|| self.kind.default_port()),
                 self.database.as_deref().unwrap_or("?"),
@@ -276,6 +275,16 @@ pub(crate) async fn ensure_drivers() {
         .await;
 }
 
+/// Scrub a raw error chain before it leaves the process: PII-shaped text
+/// (emails/numbers) via redact_for_log, plus the configured username.
+fn scrub_error(cfg: &ConnectionConfig, text: &str) -> String {
+    let mut t = crate::privacy::redact_for_log(text);
+    if let Some(u) = cfg.username.as_deref().filter(|u| !u.is_empty()) {
+        t = t.replace(u, "***");
+    }
+    t
+}
+
 /// Connect once and run the dialect's version query (10s timeout).
 pub async fn test_connection(cfg: &ConnectionConfig) -> TestResult {
     let start = Instant::now();
@@ -288,11 +297,13 @@ pub async fn test_connection(cfg: &ConnectionConfig) -> TestResult {
     ensure_drivers().await;
     let url = match cfg.to_url() {
         Ok(u) => u,
-        Err(e) => return finish(false, None, Some(e.to_string())),
+        Err(e) => return finish(false, None, Some(scrub_error(cfg, &e.to_string()))),
     };
     let opts = match url.parse::<AnyConnectOptions>() {
         Ok(o) => o,
-        Err(e) => return finish(false, None, Some(format!("URL parse failed: {e}"))),
+        Err(e) => {
+            return finish(false, None, Some(scrub_error(cfg, &format!("URL parse failed: {e}"))))
+        }
     };
     let fut = async {
         let pool = AnyPool::connect_with(opts)
@@ -306,7 +317,7 @@ pub async fn test_connection(cfg: &ConnectionConfig) -> TestResult {
     };
     match tokio::time::timeout(Duration::from_secs(10), fut).await {
         Ok(Ok(v)) => finish(true, Some(v), None),
-        Ok(Err(e)) => finish(false, None, Some(format!("{e:#}"))),
+        Ok(Err(e)) => finish(false, None, Some(scrub_error(cfg, &format!("{e:#}")))),
         Err(_) => finish(false, None, Some("timeout after 10s".into())),
     }
 }
