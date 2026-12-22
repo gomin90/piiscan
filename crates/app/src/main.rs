@@ -100,21 +100,25 @@ fn connections_list(state: State<'_, AppState>) -> Result<Vec<ConnectionSummary>
 }
 
 #[tauri::command]
-fn connections_save(state: State<'_, AppState>, mut cfg: ConnectionConfig) -> Result<(), String> {
+async fn connections_save(state: State<'_, AppState>, mut cfg: ConnectionConfig) -> Result<(), String> {
     cfg.to_url().map_err(|e| e.to_string())?;
     // New connections arrive without an id — mint one here so upsert/test/remove work.
     if cfg.id.trim().is_empty() {
         cfg.id = uuid::Uuid::new_v4().to_string();
     }
+    let id = cfg.id.clone();
     let mut store = load_store(&state);
     store.upsert(cfg);
     store
         .save_with_secrets(&state.paths.connections_file(), &KeyringStore::default_keychain())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    // config may have changed (host/credentials) — force a fresh pool next access
+    state.pools.drop(&id).await;
+    Ok(())
 }
 
 #[tauri::command]
-fn connections_remove(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+async fn connections_remove(state: State<'_, AppState>, id: String) -> Result<bool, String> {
     let mut store = load_store(&state);
     let secrets = KeyringStore::default_keychain();
     let removed = store.remove_with_secrets(&id, &secrets);
@@ -122,6 +126,7 @@ fn connections_remove(state: State<'_, AppState>, id: String) -> Result<bool, St
         store
             .save_with_secrets(&state.paths.connections_file(), &secrets)
             .map_err(|e| e.to_string())?;
+        state.pools.drop(&id).await;
     }
     Ok(removed)
 }

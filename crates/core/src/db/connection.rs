@@ -333,6 +333,12 @@ impl PoolCache {
         Self::default()
     }
 
+    /// Evict the cached pool for a connection id (after remove/update, so
+    /// stale credentials/pools are not reused until the next access).
+    pub async fn drop(&self, id: &str) {
+        self.pools.lock().await.remove(id);
+    }
+
     pub async fn pool(&self, cfg: &ConnectionConfig) -> Result<AnyPool> {
         {
             let guard = self.pools.lock().await;
