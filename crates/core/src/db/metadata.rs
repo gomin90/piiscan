@@ -37,18 +37,26 @@ pub async fn list_schemas(kind: DbKind, pool: &AnyPool) -> Result<Vec<String>> {
     match kind {
         DbKind::Sqlite => Ok(vec!["main".to_string()]),
         DbKind::Postgres => {
+            // Use pg_catalog.pg_namespace instead of information_schema.schemata:
+            // it is never privilege-filtered and returns plain text names, so a
+            // restricted role or an unusual column domain can't silently yield an
+            // empty list (which previously rendered as "no schemas").
             let rows = sqlx::query(
-                "SELECT schema_name FROM information_schema.schemata \
-                 WHERE schema_name NOT IN ('pg_catalog','information_schema','pg_toast') \
-                 ORDER BY schema_name",
+                "SELECT nspname::text FROM pg_catalog.pg_namespace \
+                 WHERE nspname NOT LIKE 'pg_%' AND nspname <> 'information_schema' \
+                 ORDER BY nspname",
             )
             .fetch_all(pool)
             .await
             .context("failed to list PostgreSQL schemas")?;
-            Ok(rows
-                .iter()
-                .filter_map(|r| r.try_get::<String, _>(0).ok())
-                .collect())
+            let mut out = Vec::with_capacity(rows.len());
+            for r in &rows {
+                let name: String = r
+                    .try_get(0)
+                    .context("failed to decode PostgreSQL schema name")?;
+                out.push(name);
+            }
+            Ok(out)
         }
         DbKind::Mysql => {
             let rows = sqlx::query("SHOW DATABASES")

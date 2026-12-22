@@ -136,3 +136,8 @@
 - **스키마 단위 스캔 타깃**: 스키마 행의 + 버튼 → `schema:<name>` 타깃 (테이블 개별 타깃과 병행 가능). Rust `select_tables`에 `schema:` 프리픽스 필터 배선 (table_scan.rs).
 - **ScanView 빈 상태**:误导性 "스키마가 없습니다 → 전체" 제거 → "스캔 대상이 없습니다 — 탐색기에서 지정" + Postgres/MySQL일 때 "한 커넥션 = 한 DB" 가이던스.
 - 검증: cargo test 52+2 pass, svelte-check 0 errors, build 가드 통과.
+
+## "스키마가 없습니다" 근본 원인 수정 (2026-12-22, 사용자 리포트)
+- **원인 1 (코드 버그)**: `list_schemas`가 `information_schema.schemata` + `filter_map(...ok())`로 디코딩 실패/권한 이상을 **조용히 빈 목록으로** 만듦 → "스키마가 없습니다". → `pg_catalog.pg_namespace`(권한 무관, text 이름)로 교체, 디코딩 실패는 에러로 surface.
+- **원인 2 (사용자 오해)**: PostgreSQL은 **DB 단위** — 커넥션이 붙은 DB의 스키마만 보임. 사용자는 테이블이 있는 DB와 다른 DB(`postgres`)에 접속. → 탐색기 헤더에 **현재 DB 이름** 표시 + 빈 목록일 때 "한 커넥션=한 DB" 가이던스(기존 pg_hint) 노출.
+- 검증: 로컬 PG18에서 pg_namespace 쿼리가 `public` 반환 확인, cargo test 52+2, svelte-check 0 errors.

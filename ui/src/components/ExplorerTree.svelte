@@ -87,7 +87,12 @@ function openColumns(schema: string, table: string): void {
 
 <div class="side-section grow">
   <div class="sec-head">
-    <span class="sec-title">{t(store.lang, 'explorer')}</span>
+    <span class="sec-title">
+      {t(store.lang, 'explorer')}
+      {#if store.activeConnection?.database}
+        <span class="dim mono" style="font-size:10px;margin-left:6px">· {store.activeConnection.database}</span>
+      {/if}
+    </span>
     <span class="sec-actions">
       <button class="icon-btn" title={t(store.lang, 'refresh')} onclick={() => void reload()}>
         <Icon name="refresh" size={14} />
@@ -105,7 +110,10 @@ function openColumns(schema: string, table: string): void {
       {#if schemaError}
         <div class="error-box" style="margin:8px">{schemaError}</div>
       {:else}
-        <div class="dim">{t(store.lang, 'no_schemas')}</div>
+        <div class="dim" style="margin:8px">{t(store.lang, 'no_schemas')}</div>
+        {#if store.activeConnection?.kind === 'postgres' || store.activeConnection?.kind === 'mysql'}
+          <div class="dim" style="margin:8px;font-size:11px">{t(store.lang, 'pg_hint')}</div>
+        {/if}
       {/if}
     {:else}
       {#each schemas as schema (schema)}
