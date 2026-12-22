@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use piiscan_core::ai::{AiEngine, AiStatus};
-use piiscan_core::config::{AppPaths, KeyringStore, Settings};
+use piiscan_core::config::{AppPaths, DisabledSecretStore, Settings};
 use piiscan_core::db::metadata::{list_columns, list_schemas, list_tables, ColumnInfo, TableInfo};
 use piiscan_core::db::{
     test_connection, ConnectionConfig, ConnectionStore, ConnectionSummary, PoolCache, TestResult,
@@ -82,11 +82,14 @@ fn main() {
 // Connections
 // ---------------------------------------------------------------------------
 
+/// The OS keychain feature is disabled (per user request): credentials are kept
+/// in the local 0600 `connections.json` via the load/save fallback path instead.
+fn secret_store() -> DisabledSecretStore {
+    DisabledSecretStore
+}
+
 fn load_store(state: &AppState) -> ConnectionStore {
-    ConnectionStore::load_with_secrets(
-        &state.paths.connections_file(),
-        &KeyringStore::default_keychain(),
-    )
+    ConnectionStore::load_with_secrets(&state.paths.connections_file(), &secret_store())
 }
 
 #[tauri::command]
@@ -110,7 +113,7 @@ async fn connections_save(state: State<'_, AppState>, mut cfg: ConnectionConfig)
     let mut store = load_store(&state);
     store.upsert(cfg);
     store
-        .save_with_secrets(&state.paths.connections_file(), &KeyringStore::default_keychain())
+        .save_with_secrets(&state.paths.connections_file(), &secret_store())
         .map_err(|e| e.to_string())?;
     // config may have changed (host/credentials) — force a fresh pool next access
     state.pools.drop(&id).await;
@@ -120,7 +123,7 @@ async fn connections_save(state: State<'_, AppState>, mut cfg: ConnectionConfig)
 #[tauri::command]
 async fn connections_remove(state: State<'_, AppState>, id: String) -> Result<bool, String> {
     let mut store = load_store(&state);
-    let secrets = KeyringStore::default_keychain();
+    let secrets = secret_store();
     let removed = store.remove_with_secrets(&id, &secrets);
     if removed {
         store

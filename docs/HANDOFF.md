@@ -149,3 +149,8 @@
 ## 컬럼 조회를 pg_catalog로 이관 (2026-12-22, 사용자 리포트 "list_columns failed")
 - `list_columns`가 `information_schema.columns`(권한 필터/오류 가능)를 써서 스캔 중 "failed to list columns"로 실패. → Postgres 전용 `list_columns_pg` 신설: `pg_attribute`(이름/순서/format_type/notnull) + `pg_index`(PK) + `col_description`(주석). 로컬 PG18에서 3개 쿼리 검증.
 - 이제 스키마→테이블→컬럼 전 경로가 pg_catalog(권 무관)라 restricted role에서도 안 깨짐. MySQL은 information_schema 유지.
+
+## 키체인 비활성화 (2026-12-22, 사용자 요청)
+- OS keychain 기능 제거: `DisabledSecretStore`(get/set은 Err)를 주입 → load/save가 기존 **파일 폴백** 경로(0600 connections.json 평문)로 전환. OS 프롬프트/키체인 읽기쓰기 없음.
+- 기존에 keychain으로 마이그레이션된 비밀번호는 파일로 자동 복원되지 않으므로, 첫 저장 시 **비밀번호 1회 재입력** 필요(이후 파일에 평문 보존).
+- keyring 크레이트 의존은 유지(KeyringStore 코드는 남겨두고 미사용). 재활성화는 main.rs secret_store()만 바꾸면 됨.

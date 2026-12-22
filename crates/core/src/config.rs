@@ -337,6 +337,25 @@ impl SecretStore for MemoryStore {
     }
 }
 
+/// A [`SecretStore`] that reports the OS keychain as *unavailable*. Callers
+/// (connection load/save) then fall back to the legacy local-file credential
+/// form (0600 `connections.json`) instead of the keychain. Used to disable the
+/// keychain feature entirely on request — no OS prompts, no keychain reads/writes.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct DisabledSecretStore;
+
+impl SecretStore for DisabledSecretStore {
+    fn get(&self, _account: &str) -> Result<Option<String>, String> {
+        Err("keychain disabled".to_string())
+    }
+    fn set(&self, _account: &str, _secret: &str) -> Result<(), String> {
+        Err("keychain disabled".to_string())
+    }
+    fn delete(&self, _account: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
