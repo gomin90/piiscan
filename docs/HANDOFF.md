@@ -93,3 +93,21 @@
 - 대비/가시성: tree-check 상시(opacity .8), btn-danger 테두리+#f48771, watermark/placeholder --text-dim, 검색 버튼 primary.
 - 식별성: 결과 탭/H1 = "결과 · <conn> <로컬시간>"(run_id truncate 폐기), 결과/모델 시각 로컬 포맷, 카탈로그 card-foot 정렬, 검색 결과 installed 배지, 설치 테이블 "사용 중" 배지.
 - 검증: svelte-check 0 errors(경고는 기존 class: deprecated 관행), build+mock 가드, E2E(일괄선택→컬럼 인라인 토글→스캔→결과 자동오픈→한국어 스테이터스바) 스크린샷.
+
+## "보고됨·미처리" 전수 처리 (2026-12-22, 커밋 64e24b4..936952c, 항목별 커밋+푸시)
+1. `64e24b4` class: deprecated 12개소 → template-class (svelte-check 0 warnings 달성)
+2. `bcf909d` a11y: 트리 treeitem(tabindex/aria-selected/aria-expanded, Enter·Space·Arrow), 탭 close·커넥션 행 role=button+keydown, focus-visible
+3. `cfe3058` catalog size_hint 실측 (~450 MB)
+4. `537b1d0` CSP 명시 + withGlobalTauri off (B3)
+5. `0738035` keychain 비밀번호 저장 + legacy 마이그레이션 + 파일 폴백 (B2/M5, strata 구현·코디 배선): SecretStore/KeyringStore(keyring 3, Entry::new)/MemoryStore, load/save/remove_with_secrets, main.rs·cli 배선
+6. `8656040` run_id uuid v4 + scans 맵 evict(64 초과 시 terminal 제거) (#16)
+7. `572cdec`+`73151fe` 미사용 tauri-plugin-dialog 제거 (+capabilities dialog 권한 잔여분 수정)
+8. `82cb204` masked_display username 마스킹 + scrub_error(redact_for_log+username) (#15)
+9. `d5f018a` connections save/remove 시 PoolCache::drop (command async 전환) (#12)
+10. `936952c` write_json_atomic 크로스프로세스 WriteLock + 동시성 테스트 (#10 잔여)
+11. `1869298` docs/RELEASING.md (체크섬 검증·미서명 처리·소스 빌드 대안, Phase 3 문서화)
+
+검증: cargo test workspace 51+1+2 passed / clippy 신규 0 / svelte-check 0 errors 0 warnings / npm build+mock 가드 / Tauri debug 빌드 exit 0.
+실셸: /tmp/piiscan-dev.app(Info.plist 래퍼)로 LaunchServices 기동 → WebContent XPC 확인 (headless 셸에선 nohup으로 창 미생성 —래퍼 필요).
+참고: CSP는 release 번들에서만 주입됨(debug devUrl은 미적용) — 런타임 CSP 검증은 v0.8.2 release 빌드 때.
+남은 결정 게이트: Phase 3 서명(Developer ID/Windows) — 비용 결정 필요. keychain 첫 저장은 macOS 로그인 키체인 항목 생성(piiscan service).
