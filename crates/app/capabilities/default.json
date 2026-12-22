@@ -4,7 +4,6 @@
   "description": "Default capability for the piiscan main window",
   "windows": ["main"],
   "permissions": [
-    "core:default",
-    "dialog:default"
+    "core:default"
   ]
 }
