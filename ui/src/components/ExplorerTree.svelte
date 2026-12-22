@@ -134,7 +134,26 @@ function openColumns(schema: string, table: string): void {
     {:else}
       {#each schemas as schema (schema)}
         <div class="tree-node">
-          <div class="tree-row" onclick={() => void toggleSchema(schema)}>
+          <div
+            class="tree-row"
+            role="treeitem"
+            aria-expanded={expanded[schema]}
+            aria-selected={false}
+            tabindex="0"
+            onkeydown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                void toggleSchema(schema);
+              } else if (e.key === 'ArrowRight' && !expanded[schema]) {
+                e.preventDefault();
+                void toggleSchema(schema);
+              } else if (e.key === 'ArrowLeft' && expanded[schema]) {
+                e.preventDefault();
+                void toggleSchema(schema);
+              }
+            }}
+            onclick={() => void toggleSchema(schema)}
+          >
             <input
               class="tree-check"
               type="checkbox"
@@ -158,27 +177,33 @@ function openColumns(schema: string, table: string): void {
               {/if}
               {#each tablesBySchema[schema] ?? [] as tbl (fullName(tbl))}
                 <div
-                  class="tree-row"
-                  class:selected={selected === fullName(tbl)}
+                  class="tree-row {selected === fullName(tbl) ? 'selected' : ''}"
+                  role="treeitem"
+                  aria-selected={selected === fullName(tbl)}
+                  tabindex="0"
+                  onclick={() => openColumns(tbl.schema, tbl.name)}
+                  onkeydown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      openColumns(tbl.schema, tbl.name);
+                    } else if (e.key === ' ') {
+                      e.preventDefault();
+                      store.toggleScanTarget(fullName(tbl));
+                    }
+                  }}
                 >
                   <input
                     class="tree-check"
                     type="checkbox"
                     checked={store.scanTargets.includes(fullName(tbl))}
+                    onclick={(e) => e.stopPropagation()}
                     onchange={() => store.toggleScanTarget(fullName(tbl))}
                     title={t(store.lang, 'add_target')}
                   />
-                  <span
-                    class="tree-name"
-                    title={tbl.comment ?? fullName(tbl)}
-                    onclick={() => openColumns(tbl.schema, tbl.name)}
-                  >
+                  <span class="tree-name" title={tbl.comment ?? fullName(tbl)}>
                     <Icon name={tbl.kind === 'VIEW' ? 'eye' : 'table'} size={14} />
                   </span>
-                  <span
-                    class="tree-name"
-                    onclick={() => openColumns(tbl.schema, tbl.name)}
-                  >{tbl.name}</span>
+                  <span class="tree-name">{tbl.name}</span>
                   <Badge
                     text={t(store.lang, tbl.kind === 'VIEW' ? 'kind_view' : 'kind_table')}
                     tone={tbl.kind === 'VIEW' ? 'accent' : 'dim'}

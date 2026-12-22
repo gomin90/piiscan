@@ -1,5 +1,6 @@
 <script lang="ts">
 import { store, type TabKind } from '../lib/store.svelte';
+import { t } from '../lib/i18n';
 import Icon from './Icon.svelte';
 
 const kindIcon: Record<TabKind, string> = {
@@ -14,8 +15,7 @@ const kindIcon: Record<TabKind, string> = {
 <div class="tabbar">
   {#each store.tabs as tab (tab.id)}
     <button
-      class="tab"
-      class:active={tab.id === store.activeTabId}
+      class="tab {tab.id === store.activeTabId ? 'active' : ''}"
       onclick={() => store.selectTab(tab.id)}
     >
       <span class="tab-icon"><Icon name={kindIcon[tab.kind]} size={14} /></span>
@@ -23,7 +23,15 @@ const kindIcon: Record<TabKind, string> = {
       <span
         class="tab-close"
         role="button"
-        title="close"
+        tabindex="0"
+        title={t(store.lang, 'close')}
+        onkeydown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            store.closeTab(tab.id);
+          }
+        }}
         onclick={(e) => {
           e.stopPropagation();
           store.closeTab(tab.id);

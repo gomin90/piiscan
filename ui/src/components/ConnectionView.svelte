@@ -75,8 +75,15 @@ async function onTest(conn: ConnectionConfig): Promise<void> {
     {/if}
     {#each store.connections as conn (conn.id ?? conn.name)}
       <div
-        class="list-row"
-        class:active={conn.id === store.activeConnectionId}
+        class="list-row {conn.id === store.activeConnectionId ? 'active' : ''}"
+        role="button"
+        tabindex="0"
+        onkeydown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            store.selectConnection(conn.id ?? null);
+          }
+        }}
         onclick={() => store.selectConnection(conn.id ?? null)}
       >
         <Icon name="database" size={14} />

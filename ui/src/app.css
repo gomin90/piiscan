@@ -311,6 +311,7 @@ a:hover { text-decoration: underline; }
 .tree-children { margin-left: 11px; padding-left: 6px; border-left: 1px solid #333333; }
 .tree-name { overflow: hidden; text-overflow: ellipsis; }
 .tree-meta { color: var(--text-faint); font-size: 11px; }
+.tree-row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .tree-row .tree-check { opacity: 0.8; }
 .tree-row:hover .tree-check, .tree-row .tree-check:checked { opacity: 1; }
 .tree-row .tree-check:focus-visible { opacity: 1; }
