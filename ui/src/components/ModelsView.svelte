@@ -148,6 +148,8 @@ function fmtSize(bytes: number): string {
 
 // catalog cards pre-combined with any in-flight download progress
 const cards = $derived(catalog.map((m) => ({ m, dl: modelDownload(m) })));
+// keys present in the local manifest, so catalog cards can show "installed"
+const installedKeys = $derived(new Set(installed.map((x) => x.key)));
 </script>
 
 <div>
@@ -172,6 +174,7 @@ const cards = $derived(catalog.map((m) => ({ m, dl: modelDownload(m) })));
         <div class="row" style="justify-content:space-between">
           <strong>{m.display_name}</strong>
           <span class="row">
+            {#if installedKeys.has(m.key)}<Badge text={t(store.lang, 'installed_badge')} tone="ok" />{/if}
             {#if m.recommended}<Badge text={t(store.lang, 'recommended')} tone="ok" />{/if}
             <Badge text={m.kind === 'ner_onnx' ? t(store.lang, 'ner_model') : t(store.lang, 'judge_llm')} tone="accent" />
           </span>
@@ -192,10 +195,10 @@ const cards = $derived(catalog.map((m) => ({ m, dl: modelDownload(m) })));
           <div class="row mt card-foot">
             <button
               class="btn btn-primary btn-sm"
-              disabled={!m.runnable}
-              title={m.runnable ? undefined : t(store.lang, 'not_runnable')}
+              disabled={!m.runnable || installedKeys.has(m.key)}
+              title={!m.runnable ? t(store.lang, 'not_runnable') : installedKeys.has(m.key) ? t(store.lang, 'installed_badge') : undefined}
               onclick={() => void onDownload(m)}
-            ><Icon name="download" size={12} /> {t(store.lang, 'download')}</button>
+            ><Icon name={installedKeys.has(m.key) ? 'check' : 'download'} size={12} /> {installedKeys.has(m.key) ? t(store.lang, 'installed_badge') : t(store.lang, 'download')}</button>
             <a href="https://huggingface.co/{m.repo}" target="_blank" rel="noreferrer">HF <Icon name="external-link" size={11} /></a>
           </div>
         {/if}
