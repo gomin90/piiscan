@@ -121,3 +121,11 @@
 - 원인: 최초 저장이 missing-id 버그로 실패하며 비밀번호 유실 → 이후密码 없는 레코드 저장 → 서버 auth 에러로 위장 노출. 스크럽 ***은 username 마스킹(정상).
 - 수정: ConnectionSummary.has_password 추가 → 행 "비밀번호 미저장" 배지, 테스트 시 IPC 선차단( localize된 안내), 수정 폼 warn-box. 테스트 단정 보정(has_password 부분문자 오검출).
 - 재빌드+재기동 완료. 사용자 조치: 수정→비밀번호 입력→저장→테스트.
+
+## keyring 모의 스토어 함정 (2026-12-22, 사용자 리포트 2차)
+- 증상: 비밀번호 저장해도 미저장 배지 유지 + 서버 auth 에러.
+- 루트: keyring 3.x는 백엔드 feature 없으면 **프로세스 내 mock 스토어** 사용(set→Ok인데 소실). 유닛테스트는 MemoryStore만 사용해 미검출. 마이그레이션이 mock Ok를 신뢰하고 평문 사본까지 삭제(데이터 유실.side effect).
+- 수정(5a90b83): apple-native/sync-secret-service/windows-native 타깃별 feature 고정.
+- 실측: CLI add → login.keychain-db 항목 생성 + JSON password 없음 + has_password=true. 잔여 항목 security delete로 정리.
+- 사용자 조치 필요: Icandb 비밀번호는 유실됨 → 수정→비밀번호 입력→저장→테스트.
+- 교훈: 시큐리티 크레이트는 \"빌드 통과\"로 검증 금지 — 실스토어 round-trip 테스트(이 머신에서 security CLI로) 필수.
