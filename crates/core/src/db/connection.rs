@@ -96,6 +96,9 @@ impl DbKind {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectionConfig {
+    /// Empty for brand-new connections (the UI omits `id`; the app mints a
+    /// uuid on save). `#[serde(default)]` keeps IPC/JSON without `id` valid.
+    #[serde(default)]
     pub id: String,
     /// User-facing label shown in the explorer tree.
     pub name: String,
@@ -686,6 +689,19 @@ mod tests {
             !missing.exists(),
             "read-only connect must not create the file"
         );
+    }
+
+    #[test]
+    fn deserialize_config_without_id_defaults_empty() {
+        // The UI sends new connections without `id` (ConnectionView omits it);
+        // IPC deserialization must not fail — the save command mints the uuid.
+        let json = serde_json::json!({
+            "name": "demo",
+            "kind": "sqlite",
+            "sqlite_path": "/tmp/x.db",
+        });
+        let cfg: ConnectionConfig = serde_json::from_value(json).expect("deserialize without id");
+        assert_eq!(cfg.id, "");
     }
 
     #[test]
