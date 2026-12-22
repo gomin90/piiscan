@@ -116,7 +116,7 @@ pub fn catalog() -> Vec<CatalogModel> {
             display_name: "Korean NER (Electra, ONNX)",
             kind: ModelKind::NerOnnx,
             files: &["onnx/model.onnx", "tokenizer.json", "config.json"],
-            size_hint: "~50 MB",
+            size_hint: "~450 MB",
             min_ram_gb: 2,
             license: "Apache-2.0",
             languages: &["ko"],
