@@ -79,7 +79,16 @@ pub async fn list_tables(kind: DbKind, pool: &AnyPool, schema: &str) -> Result<V
              WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' \
              ORDER BY name"
             .to_string(),
-        _ => format!(
+        // pg_catalog is never privilege-filtered (information_schema.tables hides
+        // tables the role lacks SELECT on, which silently rendered as "no tables").
+        DbKind::Postgres => "SELECT c.relname::text, \
+             CASE WHEN c.relkind IN ('v','m') THEN 'VIEW' ELSE 'TABLE' END \
+             FROM pg_catalog.pg_class c \
+             JOIN pg_catalog.pg_namespace n ON c.relnamespace = n.oid \
+             WHERE n.nspname = $1 AND c.relkind IN ('r','p','v','m') \
+             ORDER BY c.relname"
+            .to_string(),
+        DbKind::Mysql => format!(
             "SELECT table_name, table_type FROM information_schema.tables \
              WHERE table_schema = $1 AND table_type IN ('BASE TABLE','VIEW') \
              ORDER BY table_name"

@@ -141,3 +141,7 @@
 - **원인 1 (코드 버그)**: `list_schemas`가 `information_schema.schemata` + `filter_map(...ok())`로 디코딩 실패/권한 이상을 **조용히 빈 목록으로** 만듦 → "스키마가 없습니다". → `pg_catalog.pg_namespace`(권한 무관, text 이름)로 교체, 디코딩 실패는 에러로 surface.
 - **원인 2 (사용자 오해)**: PostgreSQL은 **DB 단위** — 커넥션이 붙은 DB의 스키마만 보임. 사용자는 테이블이 있는 DB와 다른 DB(`postgres`)에 접속. → 탐색기 헤더에 **현재 DB 이름** 표시 + 빈 목록일 때 "한 커넥션=한 DB" 가이던스(기존 pg_hint) 노출.
 - 검증: 로컬 PG18에서 pg_namespace 쿼리가 `public` 반환 확인, cargo test 52+2, svelte-check 0 errors.
+
+## 테이블 조회 권한 필터 수정 (2026-12-22, 사용자 리포트)
+- `list_tables`가 `information_schema.tables`(권한 필터됨)를 써서 SELECT 권한 없는 테이블이 **조용히 "테이블 없음"**으로 보임. → `pg_catalog.pg_class`(권 무관, relkind r/p/v/m)로 교체. 로컬 PG18에서 테이블+뷰 반환 확인.
+- 주의: 컬럼 조회(`list_columns`)도 information_schema.columns(권한 필터)라 같은 증상 가능 — 필요 시 pg_attribute로 이관(남은 작업).
