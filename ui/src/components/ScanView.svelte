@@ -51,7 +51,12 @@ function start(): void {
 
   <div class="section-title">{t(store.lang, 'scan_targets')} ({store.scanTargets.length})</div>
   {#if store.scanTargets.length === 0}
-    <div class="dim">{t(store.lang, 'no_schemas')} → ✓ {t(store.lang, 'all')}</div>
+    <div class="dim">
+      {t(store.lang, 'scan_targets_empty')}
+      {#if store.activeConnection?.kind === 'postgres' || store.activeConnection?.kind === 'mysql'}
+        <div class="dim mt" style="font-size:11px">{t(store.lang, 'pg_hint')}</div>
+      {/if}
+    </div>
   {:else}
     {#each store.scanTargets as target (target)}
       <span class="chip">

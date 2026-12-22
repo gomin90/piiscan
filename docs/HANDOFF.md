@@ -129,3 +129,10 @@
 - 실측: CLI add → login.keychain-db 항목 생성 + JSON password 없음 + has_password=true. 잔여 항목 security delete로 정리.
 - 사용자 조치 필요: Icandb 비밀번호는 유실됨 → 수정→비밀번호 입력→저장→테스트.
 - 교훈: 시큐리티 크레이트는 \"빌드 통과\"로 검증 금지 — 실스토어 round-trip 테스트(이 머신에서 security CLI로) 필수.
+
+## 탐색기 오류 표시 + 스키마 단위 스캔 타깃 (2026-12-22, 사용자 리포트)
+- **"스키마가 없습니다" 오도 원인**: `explorer_schemas` 실패(예: 권한)가 output 패널(접힘)로만 흐르고 UI는 빈 목록으로 표시 → 이제 ExplorerTree에 **오류 박스 표시** (schemas.length===0 && schemaError).
+- **저장 후 자동 재조회**: 커넥션 저장 시 `store.schemaRev++` → ExplorerTree effect 재실행 (비밀번호 재입력 후 재시도 UX).
+- **스키마 단위 스캔 타깃**: 스키마 행의 + 버튼 → `schema:<name>` 타깃 (테이블 개별 타깃과 병행 가능). Rust `select_tables`에 `schema:` 프리픽스 필터 배선 (table_scan.rs).
+- **ScanView 빈 상태**:误导性 "스키마가 없습니다 → 전체" 제거 → "스캔 대상이 없습니다 — 탐색기에서 지정" + Postgres/MySQL일 때 "한 커넥션 = 한 DB" 가이던스.
+- 검증: cargo test 52+2 pass, svelte-check 0 errors, build 가드 통과.

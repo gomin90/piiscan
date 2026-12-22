@@ -147,6 +147,10 @@ const dict: Record<string, Entry> = {
   add_target_cols: { ko: '스캔 대상에 추가', en: 'Add to scan targets' },
   remove_target_cols: { ko: '스캔 대상에서 제거', en: 'Remove from scan targets' },
   select_all_schema: { ko: '스키마의 모든 테이블 선택', en: 'Select all tables in schema' },
+  add_schema_target: { ko: '스키마 전체를 스캔 대상으로 추가', en: 'Add whole schema as scan target' },
+  scan_failed: { ko: '스캔 대상 조회 실패', en: 'Failed to list scan targets' },
+  scan_targets_empty: { ko: '스캔 대상이 없습니다 — 탐색기에서 테이블을 체크하거나 스키마의 +로 전체를 지정하세요.', en: 'No scan targets — check tables in the Explorer, or use + on a schema for the whole schema.' },
+  pg_hint: { ko: 'PostgreSQL: 한 커넥션 = 한 데이터베이스입니다. 다른 DB의 테이블은 해당 DB 커넥션을 따로 등록하세요.', en: 'PostgreSQL: one connection = one database. Register a separate connection for tables in another database.' },
 };
 
 export function t(lang: Lang, key: string): string {

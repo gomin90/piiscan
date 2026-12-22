@@ -6,9 +6,10 @@ import Badge from './Badge.svelte';
 import Icon from './Icon.svelte';
 import type { TableInfo } from '../lib/types';
 
-let schemas = $state<string[]>([]);
+let schemas = $derived(store.schemas);
 let expanded = $state<Record<string, boolean>>({});
 let tablesBySchema = $state<Record<string, TableInfo[]>>({});
+let schemaError = $state<string | null>(null);
 
 interface ColumnsPayload {
   connId: string;
@@ -24,20 +25,16 @@ const selected = $derived.by(() => {
   return p ? `${p.schema}.${p.table}` : null;
 });
 
-// (re)load schema list whenever the active connection changes
+// (re)load schema list whenever the active connection or a save revision changes
 $effect(() => {
   const connId = store.activeConnectionId;
-  schemas = [];
+  store.schemaRev; // re-run after connection saves (e.g. password re-entry)
   expanded = {};
   tablesBySchema = {};
+  schemaError = null;
   if (!connId) return;
   void (async () => {
-    try {
-      const list = await api.explorerSchemas(connId);
-      schemas = list;
-    } catch (e) {
-      store.error(e, 'explorer_schemas');
-    }
+    schemaError = await store.loadSchemas(connId);
   })();
 });
 
@@ -76,31 +73,6 @@ function fullName(tbl: TableInfo): string {
   return `${tbl.schema}.${tbl.name}`;
 }
 
-// schema-level bulk select (UX review P0: multi-select must be discoverable)
-function schemaAllSelected(schema: string): boolean {
-  const tables = tablesBySchema[schema];
-  if (!tables || tables.length === 0) return false;
-  return tables.every((tbl) => store.scanTargets.includes(fullName(tbl)));
-}
-
-async function toggleSchemaAll(schema: string): Promise<void> {
-  const connId = store.activeConnectionId;
-  if (!connId) return;
-  if (!tablesBySchema[schema]) {
-    try {
-      const tables = await api.explorerTables(connId, schema);
-      tablesBySchema = { ...tablesBySchema, [schema]: tables };
-    } catch {
-      return;
-    }
-  }
-  const all = schemaAllSelected(schema);
-  for (const tbl of tablesBySchema[schema] ?? []) {
-    const fn = fullName(tbl);
-    if (all === store.scanTargets.includes(fn)) store.toggleScanTarget(fn);
-  }
-}
-
 function openColumns(schema: string, table: string): void {
   const connId = store.activeConnectionId;
   if (!connId) return;
@@ -130,7 +102,11 @@ function openColumns(schema: string, table: string): void {
     {#if !store.activeConnectionId}
       <div class="dim">{t(store.lang, 'no_connections')}</div>
     {:else if schemas.length === 0}
-      <div class="dim">{t(store.lang, 'no_schemas')}</div>
+      {#if schemaError}
+        <div class="error-box" style="margin:8px">{schemaError}</div>
+      {:else}
+        <div class="dim">{t(store.lang, 'no_schemas')}</div>
+      {/if}
     {:else}
       {#each schemas as schema (schema)}
         <div class="tree-node">
@@ -154,17 +130,20 @@ function openColumns(schema: string, table: string): void {
             }}
             onclick={() => void toggleSchema(schema)}
           >
-            <input
-              class="tree-check"
-              type="checkbox"
-              checked={schemaAllSelected(schema)}
-              onclick={(e) => e.stopPropagation()}
-              onchange={() => void toggleSchemaAll(schema)}
-              title={t(store.lang, 'select_all_schema')}
-            />
             <span class="caret">
               <Icon name={expanded[schema] ? 'chevron-down' : 'chevron-right'} size={14} />
             </span>
+            <button
+              class="icon-btn schema-target-btn"
+              class:active={store.scanTargets.includes(`schema:${schema}`)}
+              title={t(store.lang, store.scanTargets.includes(`schema:${schema}`) ? 'remove_target_cols' : 'add_schema_target')}
+              onclick={(e) => {
+                e.stopPropagation();
+                store.toggleScanTarget(`schema:${schema}`);
+              }}
+            >
+              <Icon name={store.scanTargets.includes(`schema:${schema}`) ? 'check' : 'plus'} size={12} />
+            </button>
             <Icon name="folder" size={14} />
             <span class="tree-name">{schema}</span>
           </div>

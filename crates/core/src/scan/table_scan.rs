@@ -56,7 +56,12 @@ pub async fn select_tables(ctx: &ScanContext) -> Vec<TableInfo> {
                     .options
                     .tables
                     .iter()
-                    .any(|p| p == &full || p == &t.name);
+                    .any(|p| {
+                        // "schema:*" — whole-schema target (UI schema-level + button)
+                        (p.starts_with("schema:") && p.strip_prefix("schema:") == Some(&t.schema[..]))
+                            || p == &full
+                            || p == &t.name
+                    });
                 if !ok {
                     continue;
                 }

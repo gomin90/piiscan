@@ -78,6 +78,10 @@ class Store {
 
   // --- Scan state: targets are "schema.table" strings checked in the tree ---
   scanTargets = $state<string[]>([]);
+  /** Schemas of the active connection (explorer + scan schema targets). */
+  schemas = $state<string[]>([]);
+  /** Bumped after connection saves so the explorer reloads (password fix etc). */
+  schemaRev = $state(0);
   runId = $state<string | null>(null);
   progress = $state<ScanProgress | null>(null);
   scanResults = $state<ScanResult[]>([]);
@@ -204,6 +208,20 @@ class Store {
 
   selectConnection(id: string | null): void {
     this.activeConnectionId = id;
+    this.schemas = [];
+    if (id) void this.loadSchemas(id);
+  }
+
+  /** Load schema list for a connection; returns an error message on failure. */
+  async loadSchemas(connId: string): Promise<string | null> {
+    try {
+      this.schemas = await api.explorerSchemas(connId);
+      return null;
+    } catch (e) {
+      this.schemas = [];
+      this.error(e, 'explorer_schemas');
+      return e instanceof Error ? e.message : String(e);
+    }
   }
 
   get activeConnection(): ConnectionConfig | null {
@@ -214,6 +232,7 @@ class Store {
     try {
       await api.connectionsSave(cfg);
       this.info(`${this.tr('save')}: ${cfg.name}`);
+      this.schemaRev++;
       await this.refreshConnections();
       return true;
     } catch (e) {
