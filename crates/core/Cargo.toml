@@ -24,6 +24,8 @@ reqwest.workspace = true
 futures.workspace = true
 tokio-stream.workspace = true
 sqlx.workspace = true
+# OS keychain credential storage (B2/M5); not in workspace deps yet.
+keyring = "3"
 
 # Optional inference dependencies (enabled via features below)
 # NOTE: ort has no stable 2.x release yet (latest = 2.0.0-rc.15); pinned exactly.

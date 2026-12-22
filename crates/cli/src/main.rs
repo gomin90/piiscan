@@ -8,7 +8,7 @@ use std::sync::Arc;
 use anyhow::{bail, Context as _, Result};
 use clap::{Parser, Subcommand};
 use piiscan_core::ai::AiEngine;
-use piiscan_core::config::AppPaths;
+use piiscan_core::config::{AppPaths, KeyringStore};
 use piiscan_core::db::{test_connection, ConnectionConfig, ConnectionStore, DbKind};
 use piiscan_core::models::ModelManager;
 use piiscan_core::rules::RuleEngine;
@@ -164,7 +164,7 @@ async fn run() -> Result<()> {
 }
 
 fn load_store(paths: &AppPaths) -> ConnectionStore {
-    ConnectionStore::load(&paths.connections_file())
+    ConnectionStore::load_with_secrets(&paths.connections_file(), &KeyringStore::default_keychain())
 }
 
 fn find_conn(store: &ConnectionStore, target: &str) -> Result<ConnectionConfig> {
@@ -202,7 +202,7 @@ async fn conn_cmd(json: bool, paths: &AppPaths, cmd: ConnCmd) -> Result<()> {
             cfg.to_url()?; // validate early
             let mut store = load_store(paths);
             store.upsert(cfg.clone());
-            store.save(&paths.connections_file())?;
+            store.save_with_secrets(&paths.connections_file(), &KeyringStore::default_keychain())?;
             if json {
                 // Redacted DTO — the full config (password) must never be
                 // serialized across the CLI boundary (S2/S6).
@@ -243,8 +243,8 @@ async fn conn_cmd(json: bool, paths: &AppPaths, cmd: ConnCmd) -> Result<()> {
         }
         ConnCmd::Remove { id } => {
             let mut store = load_store(paths);
-            if store.remove(&id) {
-                store.save(&paths.connections_file())?;
+            if store.remove_with_secrets(&id, &KeyringStore::default_keychain()) {
+                store.save_with_secrets(&paths.connections_file(), &KeyringStore::default_keychain())?;
                 println!("removed {id}");
             } else {
                 bail!("no connection with id {id:?}");

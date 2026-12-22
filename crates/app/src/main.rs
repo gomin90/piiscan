@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use piiscan_core::ai::{AiEngine, AiStatus};
-use piiscan_core::config::{AppPaths, Settings};
+use piiscan_core::config::{AppPaths, KeyringStore, Settings};
 use piiscan_core::db::metadata::{list_columns, list_schemas, list_tables, ColumnInfo, TableInfo};
 use piiscan_core::db::{
     test_connection, ConnectionConfig, ConnectionStore, ConnectionSummary, PoolCache, TestResult,
@@ -84,7 +84,10 @@ fn main() {
 // ---------------------------------------------------------------------------
 
 fn load_store(state: &AppState) -> ConnectionStore {
-    ConnectionStore::load(&state.paths.connections_file())
+    ConnectionStore::load_with_secrets(
+        &state.paths.connections_file(),
+        &KeyringStore::default_keychain(),
+    )
 }
 
 #[tauri::command]
@@ -107,17 +110,18 @@ fn connections_save(state: State<'_, AppState>, mut cfg: ConnectionConfig) -> Re
     let mut store = load_store(&state);
     store.upsert(cfg);
     store
-        .save(&state.paths.connections_file())
+        .save_with_secrets(&state.paths.connections_file(), &KeyringStore::default_keychain())
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn connections_remove(state: State<'_, AppState>, id: String) -> Result<bool, String> {
     let mut store = load_store(&state);
-    let removed = store.remove(&id);
+    let secrets = KeyringStore::default_keychain();
+    let removed = store.remove_with_secrets(&id, &secrets);
     if removed {
         store
-            .save(&state.paths.connections_file())
+            .save_with_secrets(&state.paths.connections_file(), &secrets)
             .map_err(|e| e.to_string())?;
     }
     Ok(removed)

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::config::SecretStore;
 use anyhow::{bail, Context as _, Result};
 use serde::{Deserialize, Serialize};
 use sqlx::any::{install_default_drivers, AnyConnectOptions};
@@ -105,9 +106,11 @@ pub struct ConnectionConfig {
     pub port: Option<u16>,
     #[serde(default)]
     pub username: Option<String>,
-    /// Stored in plain JSON under the user data dir (documented limitation;
-    /// OS keychain integration is on the roadmap).
-    #[serde(default)]
+    /// Runtime-only credential (B2/M5): persisted to the OS keychain via
+    /// [`crate::config::SecretStore`], never written to `connections.json`.
+    /// Still deserialized from JSON so legacy plaintext passwords can be
+    /// migrated into the keychain on first load.
+    #[serde(default, skip_serializing)]
     pub password: Option<String>,
     /// PostgreSQL database / MySQL schema name.
     #[serde(default)]
@@ -374,6 +377,117 @@ impl ConnectionStore {
         self.connections.retain(|c| c.id != id);
         self.connections.len() != before
     }
+
+    /// Load `connections.json` and reconcile credentials against the secret
+    /// store (B2/M5):
+    /// - keychain hit → the stored secret wins (in-memory `password`);
+    /// - keychain miss + legacy plaintext in JSON → migrate into the keychain
+    ///   and atomically rewrite `connections.json` without the password;
+    /// - keychain unavailable → warn and keep the legacy file-stored value
+    ///   (fallback); the JSON is left untouched.
+    pub fn load_with_secrets(path: &Path, secrets: &dyn SecretStore) -> Self {
+        let mut store = Self::load(path);
+        let mut needs_rewrite = false;
+        for cfg in store.connections.iter_mut() {
+            let legacy = cfg.password.take();
+            match secrets.get(&cfg.id) {
+                Ok(Some(secret)) => {
+                    cfg.password = Some(secret);
+                    if legacy.is_some() {
+                        // Strip a stale legacy plaintext copy from the JSON.
+                        needs_rewrite = true;
+                    }
+                }
+                Ok(None) => {
+                    if let Some(legacy) = legacy {
+                        match secrets.set(&cfg.id, &legacy) {
+                            Ok(()) => {
+                                cfg.password = Some(legacy);
+                                needs_rewrite = true;
+                                tracing::info!(
+                                    "migrated legacy plaintext password for '{}' into the OS keychain",
+                                    cfg.id
+                                );
+                            }
+                            Err(e) => {
+                                cfg.password = Some(legacy);
+                                tracing::warn!(
+                                    "keychain unavailable ({e}); keeping legacy plaintext credential for '{conn}'",
+                                    conn = cfg.id
+                                );
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    cfg.password = legacy;
+                    tracing::warn!(
+                        "keychain unavailable ({e}); falling back to file-stored credential for '{conn}'",
+                        conn = cfg.id
+                    );
+                }
+            }
+        }
+        if needs_rewrite && store.save(path).is_err() {
+            tracing::warn!(
+                "failed to rewrite {} after keychain migration; legacy plaintext may remain",
+                path.display()
+            );
+        }
+        store
+    }
+
+    /// Push every in-memory credential into the secret store, then persist
+    /// `connections.json` (password-free when the keychain works). If the
+    /// keychain is unavailable, fall back to the legacy plaintext form
+    /// (atomic 0600 write) so credentials survive without it. Secret values
+    /// are never logged.
+    pub fn save_with_secrets(&self, path: &Path, secrets: &dyn SecretStore) -> Result<()> {
+        let mut keychain_ok = true;
+        for cfg in &self.connections {
+            if let Some(secret) = cfg.password.as_deref() {
+                if secrets.set(&cfg.id, secret).is_err() {
+                    keychain_ok = false;
+                    tracing::warn!(
+                        "keychain set failed for '{conn}'; falling back to file-stored credential",
+                        conn = cfg.id
+                    );
+                }
+            }
+        }
+        if keychain_ok {
+            return self.save(path);
+        }
+        // Fallback: re-inject the plaintext password fields the serializer
+        // now skips, writing through the same 0600 atomic path.
+        let mut value = serde_json::to_value(self)?;
+        if let Some(rows) = value.get_mut("connections").and_then(|v| v.as_array_mut()) {
+            for (i, cfg) in self.connections.iter().enumerate() {
+                if let (Some(secret), Some(row)) = (
+                    cfg.password.as_deref(),
+                    rows.get_mut(i).and_then(|v| v.as_object_mut()),
+                ) {
+                    row.insert("password".to_string(), serde_json::Value::from(secret));
+                }
+            }
+        }
+        crate::config::write_json_atomic(path, &value)
+    }
+
+    /// Remove a connection and delete its keychain entry (warn-only on
+    /// failure — an orphaned secret must not block the removal).
+    pub fn remove_with_secrets(&mut self, id: &str, secrets: &dyn SecretStore) -> bool {
+        let removed = self.remove(id);
+        if removed {
+            if let Err(e) = secrets.delete(id) {
+                tracing::warn!(
+                    "keychain delete failed for '{conn}' ({e}); an orphaned secret may remain",
+                    conn = id
+                );
+            }
+        }
+        removed
+    }
 }
 
 #[cfg(test)]
@@ -399,13 +513,113 @@ mod tests {
     }
 
     #[test]
-    fn full_config_serialization_keeps_password_for_persistence() {
+    fn full_config_serialization_omits_password() {
+        // B2/M5: credentials never cross into connections.json anymore;
+        // they live in the OS keychain via SecretStore.
         let mut cfg = ConnectionConfig::new("demo", DbKind::Postgres);
         cfg.password = Some("s3cr3t".into());
         let json = serde_json::to_string(&cfg).expect("serialize config");
+        assert!(!json.contains("password"), "password key leaked: {json}");
+        assert!(!json.contains("s3cr3t"), "password value leaked: {json}");
+    }
+
+    #[test]
+    fn legacy_password_field_still_deserializes() {
+        let json = r#"{"id":"legacy-1","name":"old","kind":"postgres","password":"hunter2"}"#;
+        let cfg: ConnectionConfig = serde_json::from_str(json).expect("deserialize legacy");
+        assert_eq!(cfg.password.as_deref(), Some("hunter2"));
+    }
+
+    /// Secret store that always fails — simulates an unavailable keychain.
+    struct FailingStore;
+    impl SecretStore for FailingStore {
+        fn get(&self, _account: &str) -> Result<Option<String>, String> {
+            Err("keychain locked".to_string())
+        }
+        fn set(&self, _account: &str, _secret: &str) -> Result<(), String> {
+            Err("keychain locked".to_string())
+        }
+        fn delete(&self, _account: &str) -> Result<(), String> {
+            Err("keychain locked".to_string())
+        }
+    }
+
+    fn write_legacy_json(dir: &tempfile::TempDir, id: &str, password: &str) -> std::path::PathBuf {
+        let path = dir.path().join("connections.json");
+        let json = serde_json::json!({
+            "connections": [{
+                "id": id,
+                "name": "legacy",
+                "kind": "postgres",
+                "username": "scanner",
+                "password": password,
+            }]
+        });
+        std::fs::write(&path, serde_json::to_string_pretty(&json).expect("json")).expect("write");
+        path
+    }
+
+    #[test]
+    fn save_with_secrets_puts_password_in_keychain_not_json() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("connections.json");
+        let secrets = crate::config::MemoryStore::new();
+
+        let mut cfg = ConnectionConfig::new("demo", DbKind::Postgres);
+        let id = cfg.id.clone();
+        cfg.password = Some("s3cr3t".into());
+        let mut store = ConnectionStore::default();
+        store.upsert(cfg);
+
+        store
+            .save_with_secrets(&path, &secrets)
+            .expect("save_with_secrets");
+
+        assert_eq!(secrets.get(&id).expect("get").as_deref(), Some("s3cr3t"));
+        let json = std::fs::read_to_string(&path).expect("read");
+        assert!(!json.contains("password"), "password key leaked: {json}");
+        assert!(!json.contains("s3cr3t"), "password value leaked: {json}");
+    }
+
+    #[test]
+    fn load_with_secrets_migrates_legacy_plaintext_and_rewrites_json() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = write_legacy_json(&dir, "legacy-1", "hunter2");
+        let secrets = crate::config::MemoryStore::new();
+
+        let store = ConnectionStore::load_with_secrets(&path, &secrets);
+
+        assert_eq!(
+            secrets.get("legacy-1").expect("get").as_deref(),
+            Some("hunter2"),
+            "legacy password must land in the keychain"
+        );
+        let cfg = store.get("legacy-1").expect("connection");
+        assert_eq!(cfg.password.as_deref(), Some("hunter2"));
+        let json = std::fs::read_to_string(&path).expect("read");
         assert!(
-            json.contains("\"password\":\"s3cr3t\""),
-            "connections.json persistence regression: {json}"
+            !json.contains("password") && !json.contains("hunter2"),
+            "rewritten JSON must drop the legacy password: {json}"
+        );
+    }
+
+    #[test]
+    fn load_with_secrets_falls_back_to_file_when_keychain_fails() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = write_legacy_json(&dir, "legacy-1", "hunter2");
+
+        let store = ConnectionStore::load_with_secrets(&path, &FailingStore);
+
+        let cfg = store.get("legacy-1").expect("connection");
+        assert_eq!(
+            cfg.password.as_deref(),
+            Some("hunter2"),
+            "fallback must keep the legacy plaintext credential"
+        );
+        let json = std::fs::read_to_string(&path).expect("read");
+        assert!(
+            json.contains("hunter2"),
+            "fallback must leave connections.json untouched: {json}"
         );
     }
 

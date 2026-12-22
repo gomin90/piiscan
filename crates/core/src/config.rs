@@ -198,6 +198,107 @@ pub fn read_json_file<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> 
         .and_then(|s| serde_json::from_str(&s).ok())
 }
 
+/// OS keychain abstraction for credentials (B2/M5).
+///
+/// `account` identifies the credential (for DB connections: the connection
+/// id). Errors are plain `String`s so callers can log-and-fall-back to the
+/// legacy plaintext `connections.json` path without matching backend error
+/// types. Secret *values* must never be logged by callers.
+pub trait SecretStore: Send + Sync {
+    /// Stored secret, or `Ok(None)` when no entry exists.
+    fn get(&self, account: &str) -> Result<Option<String>, String>;
+    /// Create or overwrite the stored secret.
+    fn set(&self, account: &str, secret: &str) -> Result<(), String>;
+    /// Remove the stored secret; a missing entry is not an error.
+    fn delete(&self, account: &str) -> Result<(), String>;
+}
+
+/// Default keychain service name for piiscan entries.
+pub const KEYRING_SERVICE: &str = "piiscan";
+
+/// OS keychain backend (macOS Keychain / Windows Credential Manager /
+/// Secret Service on Linux) via the `keyring` crate.
+#[derive(Debug, Clone)]
+pub struct KeyringStore {
+    service: String,
+}
+
+impl KeyringStore {
+    pub fn new(service: &str) -> Self {
+        Self {
+            service: service.to_string(),
+        }
+    }
+
+    /// Keychain store under the default `piiscan` service.
+    pub fn default_keychain() -> Self {
+        Self::new(KEYRING_SERVICE)
+    }
+}
+
+impl SecretStore for KeyringStore {
+    fn get(&self, account: &str) -> Result<Option<String>, String> {
+        let entry = keyring::Entry::new(&self.service, account).map_err(|e| e.to_string())?;
+        match entry.get_password() {
+            Ok(p) => Ok(Some(p.to_string())),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+        let entry = keyring::Entry::new(&self.service, account).map_err(|e| e.to_string())?;
+        entry.set_password(secret).map_err(|e| e.to_string())
+    }
+
+    fn delete(&self, account: &str) -> Result<(), String> {
+        let entry = keyring::Entry::new(&self.service, account).map_err(|e| e.to_string())?;
+        match entry.delete_credential() {
+            Ok(()) => Ok(()),
+            // Nothing to remove is not a failure (idempotent delete).
+            Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+/// In-memory [`SecretStore`] for tests and as an explicit fallback when the
+/// OS keychain is unavailable. Entries live only for the process lifetime.
+#[derive(Debug, Default)]
+pub struct MemoryStore {
+    entries: std::sync::Mutex<std::collections::HashMap<String, String>>,
+}
+
+impl MemoryStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether an entry exists (test helper; never exposes the value).
+    pub fn has(&self, account: &str) -> bool {
+        self.entries.lock().unwrap().contains_key(account)
+    }
+}
+
+impl SecretStore for MemoryStore {
+    fn get(&self, account: &str) -> Result<Option<String>, String> {
+        Ok(self.entries.lock().unwrap().get(account).cloned())
+    }
+
+    fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+        self.entries
+            .lock()
+            .unwrap()
+            .insert(account.to_string(), secret.to_string());
+        Ok(())
+    }
+
+    fn delete(&self, account: &str) -> Result<(), String> {
+        self.entries.lock().unwrap().remove(account);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
