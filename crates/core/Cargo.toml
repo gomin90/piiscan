@@ -24,8 +24,17 @@ reqwest.workspace = true
 futures.workspace = true
 tokio-stream.workspace = true
 sqlx.workspace = true
-# OS keychain credential storage (B2/M5); not in workspace deps yet.
-keyring = "3"
+# OS keychain credential storage (B2/M5). keyring 3.x ships NO backend by
+# default — without an explicit feature it silently uses the in-process mock
+# store (writes vanish). Pin the real backend per platform.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
 
 # Optional inference dependencies (enabled via features below)
 # NOTE: ort has no stable 2.x release yet (latest = 2.0.0-rc.15); pinned exactly.
