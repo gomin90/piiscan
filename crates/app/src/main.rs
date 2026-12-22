@@ -324,11 +324,15 @@ async fn scan_start(
 
     let handle = start_scan(ctx);
     let run_id = handle.progress().run_id;
-    state
-        .scans
-        .lock()
-        .expect("scans lock")
-        .insert(run_id.clone(), handle);
+    {
+        let mut scans = state.scans.lock().expect("scans lock");
+        // bound memory: evict finished runs once the map grows past 64
+        // (the UI keeps result payloads in its tabs; live runs are non-terminal)
+        if scans.len() >= 64 {
+            scans.retain(|_, h| !h.progress().status.is_terminal());
+        }
+        scans.insert(run_id.clone(), handle);
+    }
     Ok(run_id)
 }
 

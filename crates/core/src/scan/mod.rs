@@ -32,6 +32,15 @@ pub enum ScanStatus {
     Cancelled,
 }
 
+impl ScanStatus {
+    pub fn is_terminal(&self) -> bool {
+        matches!(
+            self,
+            ScanStatus::Done | ScanStatus::Failed | ScanStatus::Cancelled
+        )
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanTableResult {
     pub schema: String,
@@ -357,7 +366,7 @@ pub fn start_scan(ctx: Arc<ScanContext>) -> ScanHandle {
     let handle = ScanHandle {
         inner: Arc::new(ScanInner {
             progress: Mutex::new(ScanProgress {
-                run_id: format!("run-{}", chrono::Utc::now().timestamp_millis()),
+                run_id: format!("run-{}", uuid::Uuid::new_v4()),
                 status: ScanStatus::Pending,
                 ..Default::default()
             }),
