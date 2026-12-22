@@ -85,3 +85,11 @@
 - 코디네이터: release.yml SHA 핀+SHA256SUMS job, AI UI v1.0 게이트(ScanView/SettingsView/ModelsView + i18n ai_not_supported).
 - 검증: cargo test 49 passed/0 failed, clippy warning만(기존 부채), svelte-check 0 errors, build+mock 가드 통과.
 - 미완료(플랜 §4): Phase 2(M5 keychain+CSP)·Phase 3(서명 결정) — 사용자 게이트.
+
+## UX 리뷰 2차 반영 (2026-12-22, 커밋 a404abc)
+- P0: 결과 뷰 첫 findings 아코디언 자동 오픈 / 컬럼 에디터 인라인 "스캔 대상" 토글(App.svelte) / 스키마 일괄 체크박스(ExplorerTree).
+- P1: 출력 패널 기본 접기(store.outputOpen=false) / openTab에서 액티비티바 동기화 / 스캔 옵션↔설정 sync(batch 1000) / 설정 = 액티비티바 하단 gear / 브레드크럼은 columns 뷰만.
+- ko 용어: 히트→검출, 스캔 모드(전체/메타만), 미검출 컬럼 포함, 샘플링 비율, 테이블/행/검출/메타 리스크/깨끗함/보존 한도 절단됨 — 스테이터스바·배지·라벨·출력 로그 전체.
+- 대비/가시성: tree-check 상시(opacity .8), btn-danger 테두리+#f48771, watermark/placeholder --text-dim, 검색 버튼 primary.
+- 식별성: 결과 탭/H1 = "결과 · <conn> <로컬시간>"(run_id truncate 폐기), 결과/모델 시각 로컬 포맷, 카탈로그 card-foot 정렬, 검색 결과 installed 배지, 설치 테이블 "사용 중" 배지.
+- 검증: svelte-check 0 errors(경고는 기존 class: deprecated 관행), build+mock 가드, E2E(일괄선택→컬럼 인라인 토글→스캔→결과 자동오픈→한국어 스테이터스바) 스크린샷.
