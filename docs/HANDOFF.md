@@ -145,3 +145,7 @@
 ## 테이블 조회 권한 필터 수정 (2026-12-22, 사용자 리포트)
 - `list_tables`가 `information_schema.tables`(권한 필터됨)를 써서 SELECT 권한 없는 테이블이 **조용히 "테이블 없음"**으로 보임. → `pg_catalog.pg_class`(권 무관, relkind r/p/v/m)로 교체. 로컬 PG18에서 테이블+뷰 반환 확인.
 - 주의: 컬럼 조회(`list_columns`)도 information_schema.columns(권한 필터)라 같은 증상 가능 — 필요 시 pg_attribute로 이관(남은 작업).
+
+## 컬럼 조회를 pg_catalog로 이관 (2026-12-22, 사용자 리포트 "list_columns failed")
+- `list_columns`가 `information_schema.columns`(권한 필터/오류 가능)를 써서 스캔 중 "failed to list columns"로 실패. → Postgres 전용 `list_columns_pg` 신설: `pg_attribute`(이름/순서/format_type/notnull) + `pg_index`(PK) + `col_description`(주석). 로컬 PG18에서 3개 쿼리 검증.
+- 이제 스키마→테이블→컬럼 전 경로가 pg_catalog(권 무관)라 restricted role에서도 안 깨짐. MySQL은 information_schema 유지.

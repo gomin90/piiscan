@@ -131,7 +131,8 @@ pub async fn list_columns(
     kind.validate_ident(table)?;
     match kind {
         DbKind::Sqlite => list_columns_sqlite(pool, schema, table).await,
-        DbKind::Postgres | DbKind::Mysql => list_columns_std(kind, pool, schema, table).await,
+        DbKind::Postgres => list_columns_pg(pool, schema, table).await,
+        DbKind::Mysql => list_columns_std(kind, pool, schema, table).await,
     }
 }
 
@@ -175,6 +176,92 @@ async fn list_columns_sqlite(pool: &AnyPool, schema: &str, table: &str) -> Resul
 fn pk_set_contains(set: &std::collections::HashSet<String>, name: &str) -> bool {
     set.contains(name)
 }
+/// PostgreSQL column listing via pg_catalog (never privilege-filtered, unlike
+/// information_schema.columns which can error or hide rows for restricted roles).
+async fn list_columns_pg(pool: &AnyPool, schema: &str, table: &str) -> Result<Vec<ColumnInfo>> {
+    let sql = "SELECT a.attname::text, a.attnum::int8, format_type(a.atttypid, a.atttypmod), \
+               (NOT a.attnotnull) \
+               FROM pg_catalog.pg_attribute a \
+               JOIN pg_catalog.pg_class c ON a.attrelid = c.oid \
+               JOIN pg_catalog.pg_namespace n ON c.relnamespace = n.oid \
+               WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped \
+               ORDER BY a.attnum";
+    let rows = sqlx::query(sql)
+        .bind(schema.to_string())
+        .bind(table.to_string())
+        .fetch_all(pool)
+        .await
+        .context("failed to list columns")?;
+
+    let mut pks: std::collections::HashSet<String> = Default::default();
+    let pk_sql = "SELECT a.attname::text \
+                  FROM pg_catalog.pg_index i \
+                  JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid \
+                    AND a.attnum = ANY(i.indkey) \
+                  JOIN pg_catalog.pg_class c ON c.oid = i.indrelid \
+                  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+                  WHERE n.nspname = $1 AND c.relname = $2 AND i.indisprimary";
+    if let Ok(pk_rows) = sqlx::query(pk_sql)
+        .bind(schema.to_string())
+        .bind(table.to_string())
+        .fetch_all(pool)
+        .await
+    {
+        for r in &pk_rows {
+            if let Ok(n) = r.try_get::<String, _>(0) {
+                pks.insert(n);
+            }
+        }
+    }
+
+    let cm_sql = "SELECT a.attname::text, pg_catalog.col_description(a.attrelid, a.attnum) \
+                  FROM pg_catalog.pg_attribute a \
+                  JOIN pg_catalog.pg_class c ON a.attrelid = c.oid \
+                  JOIN pg_catalog.pg_namespace n ON c.relnamespace = n.oid \
+                  WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped";
+    let mut comments: std::collections::HashMap<String, String> = Default::default();
+    if let Ok(cm_rows) = sqlx::query(cm_sql)
+        .bind(schema.to_string())
+        .bind(table.to_string())
+        .fetch_all(pool)
+        .await
+    {
+        for r in &cm_rows {
+            if let (Ok(name), Ok(Some(cm))) =
+                (r.try_get::<String, _>(0), r.try_get::<Option<String>, _>(1))
+            {
+                if !cm.trim().is_empty() {
+                    comments.insert(name, cm);
+                }
+            }
+        }
+    }
+
+    let mut cols = Vec::with_capacity(rows.len());
+    for r in &rows {
+        let name: String = r.try_get(0)?;
+        let position: i64 = r.try_get(1)?;
+        let data_type: String = r.try_get::<Option<String>, _>(2)?.unwrap_or_default();
+        let nullable: bool = r.try_get::<Option<bool>, _>(3)?.unwrap_or(true);
+        let comment = comments.get(&name).cloned();
+        cols.push(ColumnInfo {
+            schema: schema.to_string(),
+            table: table.to_string(),
+            name,
+            position,
+            data_type,
+            is_nullable: nullable,
+            is_primary_key: false,
+            max_length: None,
+            comment,
+        });
+    }
+    for c in cols.iter_mut() {
+        c.is_primary_key = pk_set_contains(&pks, &c.name);
+    }
+    Ok(cols)
+}
+
 /// PostgreSQL / MySQL column listing via information_schema (+ PG catalog
 /// comments, + primary keys from table_constraints/key_column_usage).
 async fn list_columns_std(
