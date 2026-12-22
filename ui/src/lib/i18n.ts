@@ -12,6 +12,8 @@ const dict: Record<string, Entry> = {
   settings: { ko: '설정', en: 'Settings' },
   results: { ko: '결과', en: 'Results' },
   new_connection: { ko: '새 커넥션', en: 'New connection' },
+  edit_connection: { ko: '커넥션 수정', en: 'Edit connection' },
+  keep_password_hint: { ko: '비워 두면 기존 비밀번호 유지', en: 'Leave blank to keep the existing password' },
   name: { ko: '이름', en: 'Name' },
   kind: { ko: '종류', en: 'Kind' },
   host: { ko: '호스트', en: 'Host' },

@@ -9,9 +9,38 @@ let showForm = $state(false);
 let form = $state<ConnectionConfig>(emptyForm());
 let testResult = $state<TestResult | null>(null);
 let testing = $state(false);
+// edit mode: null = creating new, otherwise the connection id being edited
+let editingId = $state<string | null>(null);
+
+type Row = (typeof store.connections)[number];
 
 function emptyForm(): ConnectionConfig {
   return { name: '', kind: 'sqlite', database: '', host: '', port: 5432, username: '', password: '', sqlite_path: '' };
+}
+
+function resetForm(): void {
+  showForm = false;
+  form = emptyForm();
+  editingId = null;
+  testResult = null;
+}
+
+// prefill from the redacted summary (password never crosses IPC — blank in
+// edit mode means "keep the existing keychain secret")
+function startEdit(row: Row): void {
+  form = {
+    id: row.id,
+    name: row.name,
+    kind: row.kind,
+    host: row.host ?? '',
+    port: row.port ?? 5432,
+    username: row.username ?? '',
+    password: '',
+    database: row.database ?? '',
+    sqlite_path: row.sqlite_path ?? '',
+  };
+  editingId = row.id ?? null;
+  showForm = true;
 }
 
 const isServer = $derived(form.kind !== 'sqlite');
@@ -23,14 +52,18 @@ async function onSave(): Promise<void> {
     kind: form.kind,
     database: form.database || undefined,
     ...(isServer
-      ? { host: form.host, port: Number(form.port), username: form.username, password: form.password }
+      ? {
+          host: form.host,
+          port: Number(form.port),
+          username: form.username,
+          // blank in edit mode = keep existing keychain secret
+          password: form.password || undefined,
+        }
       : { sqlite_path: form.sqlite_path }),
   };
   const ok = await store.saveConnection(cfg);
   if (ok) {
-    showForm = false;
-    form = emptyForm();
-    testResult = null;
+    resetForm();
   }
 }
 
@@ -55,7 +88,13 @@ async function onTest(conn: ConnectionConfig): Promise<void> {
       <button
         class="icon-btn"
         title={t(store.lang, 'new_connection')}
-        onclick={() => (showForm = !showForm)}
+        onclick={() => {
+          if (!showForm) {
+            form = emptyForm();
+            editingId = null;
+          }
+          showForm = !showForm;
+        }}
       >
         <Icon name="plus" size={14} />
       </button>
@@ -91,6 +130,13 @@ async function onTest(conn: ConnectionConfig): Promise<void> {
         <span class="row-actions">
           <button
             class="icon-btn"
+            title={t(store.lang, 'edit_connection')}
+            onclick={(e) => {
+              e.stopPropagation();
+              startEdit(conn);
+            }}><Icon name="pencil" size={13} /></button>
+          <button
+            class="icon-btn"
             disabled={testing || !conn.id}
             title={t(store.lang, 'test')}
             onclick={(e) => {
@@ -122,6 +168,7 @@ async function onTest(conn: ConnectionConfig): Promise<void> {
 
     {#if showForm}
       <div class="card mt">
+        <div class="section-title">{t(store.lang, editingId ? 'edit_connection' : 'new_connection')}</div>
         <label class="field">{t(store.lang, 'name')}
           <input class="input" bind:value={form.name} />
         </label>
@@ -147,7 +194,13 @@ async function onTest(conn: ConnectionConfig): Promise<void> {
             <input class="input" bind:value={form.username} />
           </label>
           <label class="field">{t(store.lang, 'password')}
-            <input class="input" type="password" bind:value={form.password} autocomplete="new-password" />
+            <input
+              class="input"
+              type="password"
+              bind:value={form.password}
+              autocomplete="new-password"
+              placeholder={editingId ? t(store.lang, 'keep_password_hint') : ''}
+            />
           </label>
         {:else}
           <label class="field">{t(store.lang, 'path')}
@@ -161,7 +214,7 @@ async function onTest(conn: ConnectionConfig): Promise<void> {
           <button class="btn btn-primary" disabled={!form.name} onclick={() => void onSave()}>
             {t(store.lang, 'save')}
           </button>
-          <button class="btn" onclick={() => (showForm = false)}>
+          <button class="btn" onclick={resetForm}>
             {t(store.lang, 'cancel')}
           </button>
         </div>

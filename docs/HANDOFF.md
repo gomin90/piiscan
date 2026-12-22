@@ -111,3 +111,8 @@
 실셸: /tmp/piiscan-dev.app(Info.plist 래퍼)로 LaunchServices 기동 → WebContent XPC 확인 (headless 셸에선 nohup으로 창 미생성 —래퍼 필요).
 참고: CSP는 release 번들에서만 주입됨(debug devUrl은 미적용) — 런타임 CSP 검증은 v0.8.2 release 빌드 때.
 남은 결정 게이트: Phase 3 서명(Developer ID/Windows) — 비용 결정 필요. keychain 첫 저장은 macOS 로그인 키체인 항목 생성(piiscan service).
+
+## 커넥션 편집 기능 (2026-12-22)
+- ConnectionView: 행별 연필 버튼 → startEdit(Summary 프리필, password는 IPC로 오지 않으므로 빈 값=기존 keychain 유지), 카드 제목 "커넥션 수정", password placeholder 안내, + 버튼은 새 폼 리셋, cancel=resetForm.
+- onSave: password 빈 값 → undefined (기존 시크릿 보존). i18n: edit_connection/keep_password_hint. Icon pencil 추가.
+- 검증: svelte-check 0/0, build+mock 가드. dev-mock connections_save는 id 기반 upsert(기존).
