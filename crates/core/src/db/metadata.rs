@@ -88,11 +88,10 @@ pub async fn list_tables(kind: DbKind, pool: &AnyPool, schema: &str) -> Result<V
              WHERE n.nspname = $1 AND c.relkind IN ('r','p','v','m') \
              ORDER BY c.relname"
             .to_string(),
-        DbKind::Mysql => format!(
-            "SELECT table_name, table_type FROM information_schema.tables \
+        DbKind::Mysql => "SELECT table_name, table_type FROM information_schema.tables \
              WHERE table_schema = $1 AND table_type IN ('BASE TABLE','VIEW') \
              ORDER BY table_name"
-        ),
+            .to_string(),
     };
     // sql is built from static dialect strings only (no user input).
     let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));

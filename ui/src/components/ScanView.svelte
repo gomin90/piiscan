@@ -12,7 +12,6 @@ const form = $state({
   max_rows: DEFAULT_SCAN_OPTIONS.max_rows,
   sample_rate: DEFAULT_SCAN_OPTIONS.sample_rate,
   ai_review: DEFAULT_SCAN_OPTIONS.ai_review,
-  include_clean: DEFAULT_SCAN_OPTIONS.include_clean,
 });
 
 const p = $derived(store.progress);
@@ -89,13 +88,12 @@ function start(): void {
       <input class="input" type="number" min="0" max="1" step="0.1" value={form.sample_rate}
         oninput={(e) => (form.sample_rate = Number(e.currentTarget.value))} />
     </label>
-    <label class="inline">
-      <input type="checkbox" bind:checked={form.ai_review} />
-      {t(store.lang, 'ai_review_label')}
-      <span style="color:var(--text-dim)">— {t(store.lang, 'ai_offline_hint')}</span>
-    </label>
-    <label class="inline">
-      <input type="checkbox" bind:checked={form.include_clean} /> {t(store.lang, 'include_clean')}
+    <label class="inline" style="align-items:flex-start">
+      <input type="checkbox" bind:checked={form.ai_review} style="margin-top:2px" />
+      <span>
+        {t(store.lang, 'ai_review_label')}
+        <span class="dim" style="display:block;margin-top:2px">{t(store.lang, 'ai_offline_hint')}</span>
+      </span>
     </label>
     <div class="row mt">
       <button class="btn btn-primary" disabled={store.scanning} onclick={start}>

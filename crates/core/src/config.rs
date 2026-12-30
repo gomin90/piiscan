@@ -182,18 +182,33 @@ impl WriteLock {
     fn acquire(path: &Path) -> Self {
         let lock_path = path.with_extension("lock");
         for _ in 0..40 {
-            match std::fs::OpenOptions::new().create_new(true).write(true).open(&lock_path) {
+            match std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&lock_path)
+            {
                 Ok(mut f) => {
                     let _ = f.write_all(std::process::id().to_string().as_bytes());
-                    return Self { path: lock_path, held: true };
+                    return Self {
+                        path: lock_path,
+                        held: true,
+                    };
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     std::thread::sleep(Duration::from_millis(50));
                 }
-                Err(_) => return Self { path: lock_path, held: false },
+                Err(_) => {
+                    return Self {
+                        path: lock_path,
+                        held: false,
+                    }
+                }
             }
         }
-        Self { path: lock_path, held: false }
+        Self {
+            path: lock_path,
+            held: false,
+        }
     }
 }
 

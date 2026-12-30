@@ -239,13 +239,15 @@ async function invoke(cmd: string, args?: Args): Promise<unknown> {
       const s = state.settings;
       const status: AiStatus = {
         enabled: s.ai_enabled,
-        judge_backend: s.active_judge_model ? 'gguf' : 'none',
-        judge_model: s.active_judge_model ?? null,
-        ner_backend: s.active_ner_model ? 'onnx' : 'none',
-        ner_model: s.active_ner_model ?? null,
-        notes: s.ai_enabled
-          ? ['inference runtime planned for v0.2 — rule engine only for now']
-          : ['AI disabled in settings'],
+        judge_backend: 'none',
+        judge_model: null,
+        ner_backend: 'none',
+        ner_model: null,
+        notes: [
+          s.language === 'ko'
+            ? '스캔에서 메타데이터 2차 검토를 사용할 수 있습니다. 현재 빌드에는 모델 추론이 포함되지 않았습니다.'
+            : 'Metadata second-pass review is available from Scan. Model inference is not compiled in this build.',
+        ],
       };
       return status;
     }

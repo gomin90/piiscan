@@ -28,13 +28,11 @@ pub enum JudgeAnswer {
 /// and always include a final "Z. 해당 없음 (none of the above)" option.
 pub fn build_prompt(req: &JudgeRequest) -> String {
     let mut options: Vec<(char, String)> = Vec::new();
-    let mut letters = b'A';
-    for c in &req.candidates {
+    for (letters, c) in (b'A'..).zip(req.candidates.iter()) {
         options.push((
             letters as char,
             format!("{} ({})", c.label_ko(), c.label_en()),
         ));
-        letters += 1;
     }
     // Guard against exhausting the alphabet.
     options.truncate(24);

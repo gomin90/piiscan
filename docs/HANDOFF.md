@@ -160,3 +160,13 @@
 - `maybe_ai_review`가 테이블 컬럼(list_columns)을 읽어 휴리스틱 저지를 돌리고, 확인된 결的是置信도 uplift + `ai_verdict`("confirmed"/"rule") 부여. 호출부는 merge 대신 갱신된 목록으로 교체.
 - UI: ScanView/SettingsView AI 체크박스·fieldset 잠금 해제, "메타데이터 기반 2차 판정(오프라인)" 힌트, ResultView에 판정 배지. i18n 추가.
 - 검증: cargo test 55+2, svelte-check 0, build 가드 통과. GGUF/ONNX 런타임은 feature 뒤로 유지.
+
+## v0.8.2 릴리스 후보 정리 (2026-12-30)
+- 문제: 설치된 Korean NER Electra ONNX가 AI 판정에 쓰이는 것처럼 보였지만 실제 추론 코드/런타임은 없고, 현재 AI 2차 판정은 `ai/heuristic.rs`의 메타데이터 휴리스틱이다.
+- 백엔드: `maybe_ai_review`의 `list_columns` 오류를 `unwrap_or_default()`으로 숨기지 않고 전파; 다운로드 실패 시 `.part` 정리; 기존 테스트-only dedupe helper를 cfg(test)로 분리.
+- UI/UX: 설정의 미사용 AI 입력/모델 자유 입력 제거, 스캔의 미사용 `include_clean` 체크박스 제거, 모델 지정 버튼/`사용 중` 배지 제거, AI/모델 문구를 메타데이터 검토와 추론 미지원으로 정합화. 설정 초기화 시 AI 상태도 함께 로드.
+- 문서/버전: README의 모델 추론·개인정보 주장을 실제 동작에 맞추고, v0.8.2 버전 3곳 + package-lock + CHANGELOG 갱신. 태그/푸시는 미수행.
+- 검증: `cargo test --workspace` (55+1+2 통과, live HF 1개 ignored), SQLite e2e에 AI review 적용 회귀 추가, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `svelte-check` 0 errors/0 warnings, `npm run build` + no-mock 가드 통과.
+- 추가 정합성: 모델 카탈로그 purpose/notes도 "현재 추론 미지원·다운로드/검증만"으로 수정, ConnectionView에 평문 JSON 저장 경고 추가, Tauri longDescription/README의 AI 추론 표현 정정.
+- 실 CLI 검증: 임시 SQLite DB `scan --ai --json`에서 `ai_review_applied=true`, `confirmed/rule` 배지 데이터 확인, 원본 이메일/RRN이 결과 JSON에 없음. v0.8.2 앱 재기동 확인.
+- 남은 릴리스 리스크: 현재 기본 auth는 평문 JSON(이전 사용자 요청으로 keychain 비활성), PG/MySQL 실서버 QA, 서명/공증, ONNX/GGUF M2/M3는 별도. 규칙 오탐(예: resident_no → bank_account_number shape)은 M1 정밀도 작업으로 유지.

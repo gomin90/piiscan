@@ -1,5 +1,5 @@
-//! features. Model download/verification/offline preparation works today.
-//! Offline, metadata-driven second-pass judge (AI 2차 판정).
+//! Model download/verification works today; model inference does not.
+//! Offline, metadata-driven second-pass review.
 //!
 //! The AI layer never sees raw PII. This judge confirms or keeps rule verdicts
 //! using ONLY column metadata (name / data type / comment) plus the candidate
@@ -47,7 +47,15 @@ fn hints(t: PiiType) -> &'static [&'static str] {
         GeoLocation => &["lat", "lon", "lng", "geo", "좌표"],
         DeviceIdentifier => &["imei", "device"],
         TelecomIdentifier => &["imsi", "telecom"],
-        SecretCredential => &["secret", "token", "password", "passwd", "api_key", "apikey", "credential"],
+        SecretCredential => &[
+            "secret",
+            "token",
+            "password",
+            "passwd",
+            "api_key",
+            "apikey",
+            "credential",
+        ],
         OtherPii => &[],
     }
 }

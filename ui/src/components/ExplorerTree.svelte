@@ -142,8 +142,7 @@ function openColumns(schema: string, table: string): void {
               <Icon name={expanded[schema] ? 'chevron-down' : 'chevron-right'} size={14} />
             </span>
             <button
-              class="icon-btn schema-target-btn"
-              class:active={store.scanTargets.includes(`schema:${schema}`)}
+              class="icon-btn schema-target-btn {store.scanTargets.includes(`schema:${schema}`) ? 'active' : ''}"
               title={t(store.lang, store.scanTargets.includes(`schema:${schema}`) ? 'remove_target_cols' : 'add_schema_target')}
               onclick={(e) => {
                 e.stopPropagation();

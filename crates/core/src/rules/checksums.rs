@@ -19,7 +19,7 @@ pub fn luhn_ok(digits: &str) -> bool {
         sum += d;
         alt = !alt;
     }
-    sum % 10 == 0
+    sum.is_multiple_of(10)
 }
 
 /// Korean resident-registration-number check digit.
@@ -128,8 +128,8 @@ pub fn shannon_entropy(s: &str) -> f64 {
 /// `(?<!X)pat(?!X)` patterns: a match is kept only when neither neighbour
 /// character of the match satisfies `bad`.
 pub fn neighbour_ok(hay: &str, m: &regex::Match, bad: impl Fn(char) -> bool) -> bool {
-    let before_bad = hay[..m.start()].chars().next_back().is_some_and(|c| bad(c));
-    let after_bad = hay[m.end()..].chars().next().is_some_and(|c| bad(c));
+    let before_bad = hay[..m.start()].chars().next_back().is_some_and(&bad);
+    let after_bad = hay[m.end()..].chars().next().is_some_and(bad);
     !before_bad && !after_bad
 }
 

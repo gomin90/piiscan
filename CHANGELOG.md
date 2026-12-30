@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file.
 Version line inherited from the legacy Python piiscan (v0.7.x, preserved on the
 `legacy-py` branch and its tags); the Rust rewrite picks up at 0.8.0.
 
+## [0.8.2] - 2026-12-30
+
+### Added
+- Offline metadata second-pass review: confirms or keeps rule findings using only column name, type and comment; per-finding verdict badges and review notes.
+- Installed-state badges on model catalog cards.
+
+### Changed
+- PostgreSQL schema/table/column discovery now uses `pg_catalog` instead of privilege-filtered `information_schema` views.
+- Settings and model views no longer expose nonfunctional AI model-selection controls; model cards explicitly say inference is unavailable in this build.
+- Scan/result terminology now describes the metadata second pass accurately instead of implying GGUF/ONNX inference.
+- OS keychain is disabled by default; credentials fall back to a local `0600` `connections.json` (plaintext at rest).
+
+### Fixed
+- AI review no longer silently treats column-metadata lookup failures as an empty metadata set; failures are surfaced as skipped review notes.
+- Failed model downloads remove their temporary `.part` file.
+- Explorer schema-list errors are shown inline, and schema-level scan targets work.
+
 ## [0.8.1] - 2026-12-21
 
 ### Added

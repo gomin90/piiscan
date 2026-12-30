@@ -30,22 +30,22 @@
 ### 탐지 2계층
 
 1. **규칙 엔진 (권위 있음, 완전 오프라인)** — 체크섬 기반 규칙으로 주민등록번호, 사업자등록번호, 계좌번호(Luhn), 카드번호, 전화번호, 이메일, 주소, 여권, 운전면허, IP/MAC/UUID, AWS 키 등을 판정하고, 컬럼명 힌트를 함께 사용한다.
-2. **AI 2차 판정 (선택)** — 규칙으로 확정하지 못한 모호한 셀만 재검토한다. 모델은 Hugging Face에서 사용자가 직접 다운로드하는 방식(Cline의 모델 추천 목록과 유사)이며, JEVS 스타일 프롬프트(상태 + 질문 + 선택지 → 글자 1개 응답)로 판정한다. **모델 다운로드 전에도 규칙 엔진만으로 Fully 동작한다.**
+2. **메타데이터 2차 검토 (선택)** — 스캔 결과의 검출 항목을 컬럼 이름·데이터 타입·DB 주석만으로 다시 확인한다. 결정론적 휴리스틱이며 원본 셀 값이나 다운로드한 모델을 사용하지 않는다. GGUF/ONNX 추론 런타임은 현재 버전에 포함되지 않았다.
 
 ### 프라이버시 원칙
 
 1. 원본 값은 프로세스 밖으로 나가지 않는다 — 결과에는 셀별 마스킹 프리뷰(`mask_value`)와 솔트 fingerprint만 남는다. row key는 원값 대신 fingerprint로 저장/전송되고, DB 코멘트는 redaction + 길이 제한 후 표시된다.
-2. AI 판정에 보내는 것도 마스킹된 값뿐이다.
-3. 모델 다운로드 후 모든 추론은 로컬에서 수행된다(에어갭 가능, `PIISCAN_HOME` 포터블 모드 지원).
-4. 커넥션 비밀번호는 로컬에만 저장하며 마스킹해서 표시한다.
+2. 2차 검토는 원본 셀 값을 전달하지 않고 컬럼 메타데이터만 사용한다.
+3. 현재 버전은 모델 추론을 제공하지 않는다. 모델 파일은 다운로드·검증만 하며, 추론 런타임은 향후 기능이다(`PIISCAN_HOME` 포터블 모드 지원).
+4. 커넥션 비밀번호는 로컬에 저장하고 화면에는 마스킹해 표시한다. 현재 기본 설정은 OS keychain을 사용하지 않으므로 `connections.json`에 평문으로 저장될 수 있다.
 
-*Two scan modes (full streaming scan vs. metadata-only), two detection layers (authoritative offline rule engine + optional user-downloaded AI second-pass on ambiguous cells), and strict privacy rules (masked values + hashes only, fully local inference).*
+*Two scan modes (full streaming scan vs. metadata-only), an authoritative offline rule engine plus an optional deterministic metadata second pass, and privacy-safe results (masked values + fingerprints only). Model inference is not included in this version.*
 
 ---
 
 ## 추천 모델 카탈로그
 
-앱 내에 내장된 카탈로그이며, 모두 Hugging Face 존재가 확인된 모델이다. 앱이 목록을 보여주고 사용자가 선택·다운로드한다.
+앱 내에 내장된 카탈로그이며, Hugging Face 존재가 확인된 모델이다. 현재 버전은 목록 표시·다운로드·검증만 지원하며, 다운로드한 모델로 추론하지 않는다.
 
 | 모델 | 용도 | 포맷 | 라이선스 |
 |------|------|------|----------|
@@ -80,7 +80,7 @@
 │        (키셋 페이지네이션, 설정 가능 배치)   │
 │      Function B: 메타데이터만 분석           │
 │    → 규칙 엔진 (체크섬/컬럼 힌트, 오프라인)  │
-│    → [선택] AI 2차 판정 (모호 셀만)          │
+│    → [선택] 메타데이터 2차 검토               │
 │    → 결과 (마스킹 값 + fingerprint JSON)     │
 └──────────────────┬───────────────────────────┘
                    │
@@ -89,7 +89,7 @@
 
 CLI(`crates/cli`)는 같은 core 파이프라인을 자동으로 호출하는 보조 인터페이스다.
 
-*A Tauri 2 Svelte frontend talks to the core scan pipeline (streaming reader / metadata scan → rule engine → optional AI second pass) over Tauri IPC; results carry masked previews and salted fingerprints only — row keys are fingerprinted, column comments are redacted and truncated — and raw values never leave the scan engine.*
+*A Tauri 2 Svelte frontend talks to the core scan pipeline over Tauri IPC. The optional second pass uses column metadata only; results carry masked previews and salted fingerprints, and raw cell values are not included in findings.*
 
 ---
 
@@ -128,7 +128,7 @@ OS별 data dir(linux: `~/.local/share/piiscan` 등)에 저장된다. `PIISCAN_HO
 ```
 piiscan/
 ├── models/            다운로드한 AI 모델
-├── runs/              스캔 결과 보관Dir (v0.2: 결과 JSON 영속화 예정)
+├── runs/              스캔 결과 보관Dir (현재는 결과 JSON 영속화 미지원)
 ├── connections.json   커넥션 정보 (비밀번호는 로컬 저장, 마스킹 표시)
 ├── settings.json      설정
 └── custom_rules.json  사용자 정의 규칙
@@ -156,7 +156,7 @@ ui/         Svelte 5 + TypeScript + Vite 프론트엔드
 
 전체 경로(M0~M7), 갭 인벤토리, 브랜치/버전 전략: [docs/ROADMAP-v1.0.md](docs/ROADMAP-v1.0.md).
 
-### v0.1 (완료)
+### 현재 버전에 포함된 핵심 기능
 
 - DB 연결 / 스키마 탐색
 - 규칙 엔진
@@ -165,13 +165,13 @@ ui/         Svelte 5 + TypeScript + Vite 프론트엔드
 - VS Code형 GUI 셸
 - 스캔 오케스트레이션
 
-### v0.2 (예정)
+### 향후 기능 (M2/M3/M4)
 
 - llama.cpp(GGUF 판정 LLM) / ONNX Runtime(NER) 추론 런타임 통합 — feature `ai-llama` / `ai-onnx`
 - 커스텀 규칙 UI
 - 결과 리포트 export
 
-*Shipped in v0.1: DB connect/schema browsing, rule engine, streaming reader, model catalog + HF download/verification, VS Code–style GUI shell, scan orchestration. v0.2 adds llama.cpp/ONNX inference runtimes, custom-rule UI, and report export.*
+*Current: DB connect/schema browsing, rule engine, streaming reader, model catalog + HF download/verification, VS Code–style GUI shell, scan orchestration, and metadata second-pass review. Future: GGUF/ONNX inference runtimes, custom-rule UI, and report export.*
 
 ---
 
@@ -182,12 +182,12 @@ ui/         Svelte 5 + TypeScript + Vite 프론트엔드
 | 입력 | CSV/TXT 파일 | DB 직접 연결 (PostgreSQL / MySQL / SQLite, sqlx) |
 | 인터페이스 | Streamlit/CLI 스크립트 | Tauri 2 + Svelte 5 VS Code형 GUI (기본), CLI는 보조 |
 | 언어 | Python | Rust 워크스페이스 (core/app/cli) |
-| 탐지 | 규칙 + Jev-Style 로컬 모델 | 규칙 엔진(권위, 오프라인) + 선택적 AI 2차 판정(사용자 다운로드 모델, JEVS 스타일) |
+| 탐지 | 규칙 + Jev-Style 로컬 모델 | 규칙 엔진(권위, 오프라인) + 선택적 메타데이터 2차 검토(모델 추론 미포함) |
 | 스캔 | 파일 스트리밍 파싱 | Function A 키셋 페이지네이션 스트리밍 스캔 / Function B 메타데이터만 |
 | 모델 | 번들에 GGUF 모델 동봉(Git LFS, 2.5GB 번들) | 앱 내 카탈로그에서 HF 다운로드, 규칙 엔진만으로 완전 동작 |
 | 프라이버시 | 원본 미저장, HMAC 그룹핑 | 원칙 유지: 마스킹 값 + fingerprint만, 전 추론 로컬, 에어갭/포터블 지원 |
 
-*Legacy analyzed exported CSV files in Python with bundled models; the rewrite scans live databases in Rust through a VS Code–style GUI, keeps the offline rule engine authoritative, and makes AI an optional user-downloaded second pass.*
+*Legacy analyzed exported CSV files in Python with bundled models; the rewrite scans live databases in Rust through a VS Code–style GUI and keeps the offline rule engine authoritative. The optional second pass is metadata-based in the current version.*
 
 ---
 

@@ -4,7 +4,7 @@
 //! 1. **Database-first** — connect to PostgreSQL/MySQL/SQLite directly;
 //!    no CSV import path exists.
 //! 2. **Rules are authoritative** — the deterministic rule engine works
-//!    fully offline; the AI layer is an optional second pass.
+//!    fully offline; an optional metadata second pass confirms or keeps verdicts.
 //! 3. **Bounded memory** — streaming reads with keyset pagination and
 //!    deterministic sampling; raw values never leave the process unmasked.
 //!
@@ -14,8 +14,8 @@
 //! - [`rules`]: deterministic PII detectors + custom rules
 //! - [`privacy`]: masking / fingerprinting / redaction helpers
 //! - [`models`]: curated catalog, Hugging Face downloads, local model store
-//! - [`ai`]: optional AI review layer (prompt/parse; runtimes in v0.2)
-//! - [`scan`]: orchestration (meta-only Function B, full Function A)
+//! - [`ai`]: prompt parsing + deterministic metadata review; model runtimes are future work
+//! - [`scan`] — orchestration (meta-only Function B, full Function A)
 //! - [`util`]: small helpers (HyperLogLog cardinality estimate)
 pub mod ai;
 pub mod config;

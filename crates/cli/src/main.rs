@@ -202,7 +202,8 @@ async fn conn_cmd(json: bool, paths: &AppPaths, cmd: ConnCmd) -> Result<()> {
             cfg.to_url()?; // validate early
             let mut store = load_store(paths);
             store.upsert(cfg.clone());
-            store.save_with_secrets(&paths.connections_file(), &KeyringStore::default_keychain())?;
+            store
+                .save_with_secrets(&paths.connections_file(), &KeyringStore::default_keychain())?;
             if json {
                 // Redacted DTO — the full config (password) must never be
                 // serialized across the CLI boundary (S2/S6).
@@ -244,7 +245,10 @@ async fn conn_cmd(json: bool, paths: &AppPaths, cmd: ConnCmd) -> Result<()> {
         ConnCmd::Remove { id } => {
             let mut store = load_store(paths);
             if store.remove_with_secrets(&id, &KeyringStore::default_keychain()) {
-                store.save_with_secrets(&paths.connections_file(), &KeyringStore::default_keychain())?;
+                store.save_with_secrets(
+                    &paths.connections_file(),
+                    &KeyringStore::default_keychain(),
+                )?;
                 println!("removed {id}");
             } else {
                 bail!("no connection with id {id:?}");

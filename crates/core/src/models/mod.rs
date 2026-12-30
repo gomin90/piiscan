@@ -203,6 +203,8 @@ impl ModelManager {
             .await
     }
 
+    // Internal download pipeline; arguments map directly to manifest fields.
+    #[allow(clippy::too_many_arguments)]
     async fn download(
         &self,
         key: &str,

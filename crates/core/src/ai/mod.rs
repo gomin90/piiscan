@@ -2,11 +2,11 @@
 //! any model; this layer re-reviews "needs review" findings using models
 //! downloaded from Hugging Face (see [`crate::models`]).
 //!
-//! v0.1 status: prompt building + answer parsing are implemented and tested
-//! ([`prompt`]); the llama.cpp (GGUF judge) and ONNX Runtime (NER) inference
-//! runtimes are wired in v0.2 behind the `ai-llama` / `ai-onnx` cargo
-pub mod prompt;
+//! Prompt building/answer parsing and a deterministic metadata second pass are
+//! implemented and tested ([`prompt`], [`heuristic`]). GGUF/ONNX inference
+//! runtimes remain optional future features behind `ai-llama` / `ai-onnx`.
 pub mod heuristic;
+pub mod prompt;
 
 use std::path::PathBuf;
 
@@ -87,7 +87,7 @@ impl AiEngine {
                         }
                         #[cfg(not(feature = "ai-llama"))]
                         status.notes.push(format!(
-                            "판정 모델 '{}' 설치/검증 완료 — 추론 런타임(ai-llama)은 v0.2에서 활성화됩니다.",
+                            "판정 모델 '{}' 설치/검증 완료 — 현재 빌드에는 추론 런타임(ai-llama)이 포함되지 않았습니다.",
                             m.display_name
                         ));
                     } else {
@@ -119,7 +119,7 @@ impl AiEngine {
                         }
                         #[cfg(not(feature = "ai-onnx"))]
                         status.notes.push(format!(
-                            "NER 모델 '{}' 설치/검증 완료 — 추론 런타임(ai-onnx)은 v0.2에서 활성화됩니다.",
+                            "NER 모델 '{}' 설치/검증 완료 — 현재 빌드에는 추론 런타임(ai-onnx)이 포함되지 않았습니다.",
                             m.display_name
                         ));
                     } else {
@@ -178,7 +178,7 @@ impl AiEngine {
         {
             let _ = (path, items);
             anyhow::bail!(
-                "GGUF inference runtime not compiled in this build (feature `ai-llama`, planned v0.2). Rule verdicts remain authoritative."
+                "GGUF inference runtime not compiled in this build (feature `ai-llama`). Rule verdicts remain authoritative."
             )
         }
     }
@@ -196,9 +196,7 @@ impl AiEngine {
         #[cfg(not(feature = "ai-onnx"))]
         {
             let _ = (dir, text);
-            anyhow::bail!(
-                "ONNX inference runtime not compiled in this build (feature `ai-onnx`, planned v0.2)."
-            )
+            anyhow::bail!("ONNX inference runtime not compiled in this build (feature `ai-onnx`).")
         }
     }
 }

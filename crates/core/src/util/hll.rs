@@ -86,7 +86,7 @@ impl Hll {
             .iter()
             .map(|&r| 2.0f64.powi(-(r as i32)))
             .sum();
-        let mut e = (m * m / sum).floor() as f64;
+        let mut e = (m * m / sum).floor();
 
         // Bias correction (Flajolet et al.): the raw harmonic estimate is
         // biased high by ~1/0.72 for m = 1024; α_m removes it.

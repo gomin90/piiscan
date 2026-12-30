@@ -70,37 +70,6 @@ function num(v: string): number {
       </label>
     </div>
 
-    <div class="section-title">{t(store.lang, 'ai_options')}</div>
-    <div class="card" style="max-width:640px">
-      <p style="color:var(--text-dim);margin:0 0 8px">{t(store.lang, 'ai_offline_hint')}</p>
-      <fieldset style="border:none;margin:0;padding:0;min-inline-size:auto">
-      <label class="inline">
-        <input type="checkbox" checked={draft.ai_enabled} onchange={(e) => set('ai_enabled', e.currentTarget.checked)} /> {t(store.lang, 'enabled')}
-      </label>
-      <label class="field">{t(store.lang, 'ai_review_mode')}
-        <select class="input" onchange={(e) => set('ai_review_mode', e.currentTarget.value as Settings['ai_review_mode'])}>
-          <option value="selective" selected={draft.ai_review_mode === 'selective'}>{t(store.lang, 'review_selective')}</option>
-          <option value="all" selected={draft.ai_review_mode === 'all'}>{t(store.lang, 'review_all')}</option>
-          <option value="none" selected={draft.ai_review_mode === 'none'}>{t(store.lang, 'review_none')}</option>
-        </select>
-      </label>
-      <label class="field">{t(store.lang, 'ai_max_reviews')}
-        <input class="input" type="number" min="0" value={draft.ai_max_reviews_per_run}
-          oninput={(e) => set('ai_max_reviews_per_run', num(e.currentTarget.value))} />
-      </label>
-      <label class="field">{t(store.lang, 'ai_cell_batch')}
-        <input class="input" type="number" min="1" value={draft.ai_cell_batch_size}
-          oninput={(e) => set('ai_cell_batch_size', num(e.currentTarget.value))} />
-      </label>
-      <label class="field">{t(store.lang, 'active_judge')}
-        <input class="input" value={draft.active_judge_model ?? ''} oninput={(e) => set('active_judge_model', e.currentTarget.value)} />
-      </label>
-      <label class="field">{t(store.lang, 'active_ner')}
-        <input class="input" value={draft.active_ner_model ?? ''} oninput={(e) => set('active_ner_model', e.currentTarget.value)} />
-      </label>
-      </fieldset>
-    </div>
-
     <div class="row mt">
       <button class="btn btn-primary" disabled={!dirty} onclick={() => void onSave()}>
         {t(store.lang, 'save')}
@@ -112,11 +81,9 @@ function num(v: string): number {
 
     <div class="section-title">{t(store.lang, 'ai_status')}</div>
     <div class="card" style="max-width:640px">
+      <p class="dim" style="margin:0 0 10px">{t(store.lang, 'ai_status_hint')}</p>
       {#if store.aiStatus}
-        <div class="row">
-          <span class="badge badge-{store.aiStatus.enabled ? 'ok' : 'dim'}">
-            {store.aiStatus.enabled ? t(store.lang, 'enabled') : t(store.lang, 'disabled')}
-          </span>
+        <div class="row" style="flex-wrap:wrap;gap:8px">
           <span class="mono dim">judge: {store.aiStatus.judge_backend}{store.aiStatus.judge_model ? ` / ${store.aiStatus.judge_model}` : ''}</span>
           <span class="mono dim">ner: {store.aiStatus.ner_backend}{store.aiStatus.ner_model ? ` / ${store.aiStatus.ner_model}` : ''}</span>
         </div>

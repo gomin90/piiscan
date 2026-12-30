@@ -4,6 +4,7 @@ pub mod table_scan;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 
 use crate::ai::AiEngine;
@@ -337,7 +338,9 @@ impl ScanHandle {
     }
 }
 
-/// Deduplicate merged findings by (row, column, rule/pii_type).
+/// Test-only dedupe helper for the intended merge semantics. The current AI
+/// pass replaces the finding list, so this is kept for regression coverage.
+#[cfg(test)]
 fn merge_findings(
     mut base: Vec<LocatedFinding>,
     extra: Vec<LocatedFinding>,
@@ -346,7 +349,6 @@ fn merge_findings(
     base.sort_by(|a, b| {
         (a.row_no, &a.column, a.finding.pii_type).cmp(&(b.row_no, &b.column, b.finding.pii_type))
     });
-    // Sorted adjacent duplicates share the (row, column, pii_type) key.
     base.dedup_by(|a, b| {
         a.row_no == b.row_no && a.column == b.column && a.finding.pii_type == b.finding.pii_type
     });
@@ -363,7 +365,7 @@ async fn maybe_ai_review(
     // uses column metadata (name/type/comment) to confirm or keep rule verdicts.
     let cols = crate::db::metadata::list_columns(ctx.kind, &ctx.pool, &r.schema, &r.table)
         .await
-        .unwrap_or_default();
+        .context("failed to load column metadata for AI review")?;
     let meta: Vec<crate::ai::heuristic::ColumnMeta> = cols
         .iter()
         .map(|c| crate::ai::heuristic::ColumnMeta {

@@ -103,7 +103,10 @@ fn connections_list(state: State<'_, AppState>) -> Result<Vec<ConnectionSummary>
 }
 
 #[tauri::command]
-async fn connections_save(state: State<'_, AppState>, mut cfg: ConnectionConfig) -> Result<(), String> {
+async fn connections_save(
+    state: State<'_, AppState>,
+    mut cfg: ConnectionConfig,
+) -> Result<(), String> {
     cfg.to_url().map_err(|e| e.to_string())?;
     // New connections arrive without an id — mint one here so upsert/test/remove work.
     if cfg.id.trim().is_empty() {

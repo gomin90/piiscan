@@ -397,6 +397,7 @@ class Store {
       await api.settingsSave(settings);
       this.settings = settings;
       this.lang = settings.language === 'en' ? 'en' : 'ko';
+      await this.refreshAiStatus();
       this.setStatus(this.tr('save'), 'ok');
       return true;
     } catch (e) {
@@ -433,6 +434,7 @@ class Store {
     });
     await this.refreshSettings();
     await this.refreshConnections();
+    await this.refreshAiStatus();
     this.info('piiscan UI ready');
   }
 }

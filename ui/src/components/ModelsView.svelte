@@ -55,13 +55,6 @@ async function onRemove(key: string): Promise<void> {
   }
 }
 
-async function setActive(kind: 'judge' | 'ner', key: string): Promise<void> {
-  const s = store.settings;
-  if (!s) return;
-  const next = { ...s, ...(kind === 'judge' ? { active_judge_model: key } : { active_ner_model: key }) };
-  await store.saveSettings(next);
-}
-
 async function onSearch(): Promise<void> {
   if (!hubQuery.trim()) return;
   try {
@@ -177,6 +170,7 @@ const installedKeys = $derived(new Set(installed.map((x) => x.key)));
             {#if installedKeys.has(m.key)}<Badge text={t(store.lang, 'installed_badge')} tone="ok" />{/if}
             {#if m.recommended}<Badge text={t(store.lang, 'recommended')} tone="ok" />{/if}
             <Badge text={m.kind === 'ner_onnx' ? t(store.lang, 'ner_model') : t(store.lang, 'judge_llm')} tone="accent" />
+            <Badge text={t(store.lang, 'inference_unavailable')} tone="dim" />
           </span>
         </div>
         <div class="dim mt">{m.purpose_ko || m.purpose_en}</div>
@@ -208,6 +202,7 @@ const installedKeys = $derived(new Set(installed.map((x) => x.key)));
   {/if}
 
   {#if modelsTab === 'installed'}
+  <div class="dim" style="margin-bottom:10px">{t(store.lang, 'installed_inference_hint')}</div>
   {#if installed.length === 0}
     <div class="dim">{t(store.lang, 'no_models')}</div>
   {:else}
@@ -220,25 +215,14 @@ const installedKeys = $derived(new Set(installed.map((x) => x.key)));
           <tr>
             <td class="mono">
               {im.display_name}
-              {#if store.settings?.active_judge_model === im.key || store.settings?.active_ner_model === im.key}
-                <Badge text={t(store.lang, 'in_use')} tone="ok" />
-              {/if}
             </td>
             <td><Badge text={im.kind === 'ner_onnx' ? 'NER' : 'JUDGE'} tone="accent" /></td>
             <td class="mono">{fmtSize(im.size_bytes)}</td>
             <td class="mono dim">{fmtDt(im.installed_at)}</td>
             <td>
-              <span class="row">
-                <button class="btn btn-sm" disabled title={t(store.lang, 'ai_not_supported')} onclick={() => void setActive('judge', im.key)}>
-                  {t(store.lang, 'set_as_judge')}
-                </button>
-                <button class="btn btn-sm" disabled title={t(store.lang, 'ai_not_supported')} onclick={() => void setActive('ner', im.key)}>
-                  {t(store.lang, 'set_as_ner')}
-                </button>
-                <button class="btn btn-sm btn-danger" onclick={() => void onRemove(im.key)}>
-                  {t(store.lang, 'remove')}
-                </button>
-              </span>
+              <button class="btn btn-sm btn-danger" onclick={() => void onRemove(im.key)}>
+                {t(store.lang, 'remove')}
+              </button>
             </td>
           </tr>
         {/each}

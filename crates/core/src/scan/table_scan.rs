@@ -52,16 +52,12 @@ pub async fn select_tables(ctx: &ScanContext) -> Vec<TableInfo> {
         for t in tables {
             if !ctx.options.tables.is_empty() {
                 let full = format!("{}.{}", t.schema, t.name);
-                let ok = ctx
-                    .options
-                    .tables
-                    .iter()
-                    .any(|p| {
-                        // "schema:*" — whole-schema target (UI schema-level + button)
-                        (p.starts_with("schema:") && p.strip_prefix("schema:") == Some(&t.schema[..]))
-                            || p == &full
-                            || p == &t.name
-                    });
+                let ok = ctx.options.tables.iter().any(|p| {
+                    // "schema:*" — whole-schema target (UI schema-level + button)
+                    (p.starts_with("schema:") && p.strip_prefix("schema:") == Some(&t.schema[..]))
+                        || p == &full
+                        || p == &t.name
+                });
                 if !ok {
                     continue;
                 }

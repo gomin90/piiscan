@@ -85,7 +85,7 @@ const firstOpen = $derived(
     </div>
     <div class="dim mono">
       {s.connection_label} · {fmtDt(s.started_at)}{s.finished_at ? ` → ${fmtDt(s.finished_at)}` : ''}
-      {#if s.ai_review_applied} · AI review ✓{/if}
+      {#if s.ai_review_applied} · {t(store.lang, 'meta_review_applied')}{/if}
     </div>
     {#each s.ai_notes as note}
       <div class="dim">• {note}</div>
@@ -117,9 +117,9 @@ const firstOpen = $derived(
                 ({(f.finding.confidence * 100).toFixed(0)}%, {f.finding.detail})
                 <span class="dim">[{f.finding.source}]</span>
                 {#if f.ai_verdict === 'confirmed'}
-                  <Badge text={t(store.lang, 'ai_verdict_confirmed')} tone="ok" />
+                  <Badge text={t(store.lang, 'meta_verdict_confirmed')} tone="ok" />
                 {:else if f.ai_verdict === 'rule'}
-                  <Badge text={t(store.lang, 'ai_verdict_rule')} tone="dim" />
+                  <Badge text={t(store.lang, 'meta_verdict_rule')} tone="dim" />
                 {/if}
               </div>
             {/each}

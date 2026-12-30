@@ -75,7 +75,7 @@ async fn sqlite_end_to_end_full_and_meta_scan() {
     .await
     .expect("create table");
 
-    let rows = vec![
+    let rows = [
         (rrn("800101123456"), "gomin@example.com", "clean note"),
         (
             rrn("900215987654"),
@@ -156,6 +156,36 @@ async fn sqlite_end_to_end_full_and_meta_scan() {
     // Equal key values group under equal fingerprints (deterministic salt).
     let keys: Vec<&str> = t.findings.iter().map(|f| f.row_key.as_str()).collect();
     assert!(keys.iter().all(|k| k.len() == 12), "keys: {keys:?}");
+
+    // ---- Optional metadata second pass must annotate, not replace, findings ----
+    let mut ai_ctx = test_ctx(pool.clone(), &paths, ScanMode::Full);
+    Arc::get_mut(&mut ai_ctx)
+        .expect("unique scan context")
+        .options
+        .ai_review = true;
+    let ai_result = run_scan_once(ai_ctx).await;
+    assert!(ai_result.summary.ai_review_applied);
+    assert!(
+        ai_result
+            .summary
+            .ai_notes
+            .iter()
+            .any(|note| note.contains("2차 판정")),
+        "missing review note: {:?}",
+        ai_result.summary.ai_notes
+    );
+    let ai_table = ai_result
+        .tables
+        .iter()
+        .find(|t| t.table == "users")
+        .expect("users table result (AI review)");
+    assert!(
+        ai_table
+            .findings
+            .iter()
+            .any(|f| f.ai_verdict.as_deref() == Some("confirmed")),
+        "metadata hints should confirm resident_no/email findings"
+    );
 
     // ---- Function B: metadata-only scan flags the resident_no column ----
     let result2 = run_scan_once(test_ctx(pool, &paths, ScanMode::MetaOnly)).await;

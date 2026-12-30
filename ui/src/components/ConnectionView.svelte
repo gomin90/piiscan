@@ -28,7 +28,7 @@ function resetForm(): void {
 }
 
 // prefill from the redacted summary (password never crosses IPC — blank in
-// edit mode means "keep the existing keychain secret")
+// edit mode means "keep the existing stored secret")
 function startEdit(row: Row): void {
   form = {
     id: row.id,
@@ -59,7 +59,7 @@ async function onSave(): Promise<void> {
           host: form.host,
           port: Number(form.port),
           username: form.username,
-          // blank in edit mode = keep existing keychain secret
+          // blank in edit mode = keep existing stored secret
           password: form.password || undefined,
         }
       : { sqlite_path: form.sqlite_path }),
@@ -217,6 +217,7 @@ async function onTest(conn: ConnectionConfig): Promise<void> {
               placeholder={editingId ? t(store.lang, 'keep_password_hint') : ''}
             />
           </label>
+          <div class="warn-box">{t(store.lang, 'password_storage_hint')}</div>
         {:else}
           <label class="field">{t(store.lang, 'path')}
             <input class="input" bind:value={form.sqlite_path} placeholder="/abs/path/db.sqlite" />

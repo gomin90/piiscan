@@ -309,7 +309,11 @@ pub async fn test_connection(cfg: &ConnectionConfig) -> TestResult {
     let opts = match url.parse::<AnyConnectOptions>() {
         Ok(o) => o,
         Err(e) => {
-            return finish(false, None, Some(scrub_error(cfg, &format!("URL parse failed: {e}"))))
+            return finish(
+                false,
+                None,
+                Some(scrub_error(cfg, &format!("URL parse failed: {e}"))),
+            )
         }
     };
     let fut = async {
@@ -529,9 +533,15 @@ mod tests {
         let json = serde_json::to_string(&cfg.summary()).expect("serialize summary");
         // exact-key check: `has_password` (the new flag) must not be mistaken
         // for a leaked credential key
-        assert!(!json.contains("\"password\":"), "password key leaked: {json}");
+        assert!(
+            !json.contains("\"password\":"),
+            "password key leaked: {json}"
+        );
         assert!(!json.contains("s3cr3t"), "password value leaked: {json}");
-        assert!(json.contains("\"has_password\":true"), "has_password flag missing: {json}");
+        assert!(
+            json.contains("\"has_password\":true"),
+            "has_password flag missing: {json}"
+        );
         assert!(json.contains("\"name\":\"demo\""));
         assert!(json.contains("\"host\":\"db.internal\""));
         assert!(json.contains("\"username\":\"scanner\""));
@@ -737,6 +747,9 @@ mod tests {
         b.join().expect("thread b");
         let json = std::fs::read_to_string(&path).expect("read");
         serde_json::from_str::<serde_json::Value>(&json).expect("final file must be valid JSON");
-        assert!(!path.with_extension("lock").exists(), "lock must be released");
+        assert!(
+            !path.with_extension("lock").exists(),
+            "lock must be released"
+        );
     }
 }

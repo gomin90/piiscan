@@ -364,8 +364,8 @@ mod tests {
             }
         }
         assert!(kept > 4_000 && kept < 6_000, "kept={kept}");
-        assert_eq!(sample_kept("x", 0.0), false);
-        assert_eq!(sample_kept("x", 1.0), true);
+        assert!(!sample_kept("x", 0.0));
+        assert!(sample_kept("x", 1.0));
         assert_eq!(sample_kept("x", 0.5), sample_kept("x", 0.5));
     }
 }

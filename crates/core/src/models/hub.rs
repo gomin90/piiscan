@@ -159,31 +159,38 @@ impl HubClient {
         if let Some(parent) = part.parent() {
             crate::config::create_dir_private(parent)?;
         }
-        let mut file = tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&part)
-            .await?;
-        let mut hasher = Sha256::new();
-        let mut downloaded: u64 = 0;
-        let mut stream = resp.bytes_stream();
-        use futures::StreamExt;
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.context("download stream error")?;
-            hasher.update(&chunk);
-            file.write_all(&chunk).await?;
-            downloaded += chunk.len() as u64;
-            on_progress(DownloadProgress {
-                file: path.to_string(),
-                downloaded,
-                total,
-            });
+        let result: Result<(u64, String)> = async {
+            let mut file = tokio::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&part)
+                .await?;
+            let mut hasher = Sha256::new();
+            let mut downloaded: u64 = 0;
+            let mut stream = resp.bytes_stream();
+            use futures::StreamExt;
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk.context("download stream error")?;
+                hasher.update(&chunk);
+                file.write_all(&chunk).await?;
+                downloaded += chunk.len() as u64;
+                on_progress(DownloadProgress {
+                    file: path.to_string(),
+                    downloaded,
+                    total,
+                });
+            }
+            file.flush().await?;
+            drop(file);
+            let sha = hex::encode(hasher.finalize());
+            tokio::fs::rename(&part, dest).await?;
+            Ok((downloaded, sha))
         }
-        file.flush().await?;
-        drop(file);
-        tokio::fs::rename(&part, dest).await?;
-        let sha = hex::encode(hasher.finalize());
-        Ok((downloaded, sha))
+        .await;
+        if result.is_err() {
+            let _ = tokio::fs::remove_file(&part).await;
+        }
+        result
     }
 }
 
