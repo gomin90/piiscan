@@ -5,9 +5,9 @@ use tracing::warn;
 use crate::db::metadata::{list_columns, list_schemas, list_tables, TableInfo};
 use crate::db::stream::{ScanSource, TableReader};
 use crate::privacy::{fingerprint, mask_value};
-use crate::rules::{CellContext, MIN_CONFIDENCE};
+use crate::rules::{CellContext, PiiType, MIN_CONFIDENCE};
 
-use super::{LocatedFinding, ScanContext, ScanHandle, ScanTableResult};
+use super::{LocatedFinding, RawExportRecord, ScanContext, ScanHandle, ScanTableResult};
 
 /// Hard cap on findings kept per table (prevents memory blow-ups on dirty
 /// large tables; row counting continues, a warning is logged).
@@ -25,6 +25,26 @@ fn is_system_schema(kind: crate::db::DbKind, schema: &str) -> bool {
         ),
         crate::db::DbKind::Sqlite => schema.starts_with("sqlite_"),
     }
+}
+
+/// Binary columns are not textual PII evidence. In PostgreSQL, casting `bytea`
+/// to text produces a long `\\x...` hex representation whose random digits can
+/// trigger many unrelated checksum/shape rules and makes scans unnecessarily
+/// expensive. Keep binary PKs for row identification, but never scan their values.
+fn is_binary_data_type(data_type: &str) -> bool {
+    let t = data_type.to_ascii_lowercase();
+    [
+        "bytea",
+        "blob",
+        "binary",
+        "varbinary",
+        "longblob",
+        "mediumblob",
+        "tinyblob",
+        "image",
+    ]
+    .iter()
+    .any(|kind| t.contains(kind))
 }
 
 /// Resolve the table list for a run (allowlist filtered, system excluded).
@@ -84,9 +104,12 @@ pub async fn scan_meta_only(ctx: &ScanContext, table: &TableInfo) -> ScanTableRe
                 error: Some(e.to_string()),
                 duration_ms: t0.elapsed().as_millis() as u64,
                 findings_truncated: false,
+                row_analysis: Vec::new(),
+                sensitive_review_required: false,
             };
         }
     };
+    let sensitive_review_required = meta_risks.iter().any(|risk| risk.pii_type.is_sensitive());
     ScanTableResult {
         schema: table.schema.clone(),
         table: table.name.clone(),
@@ -97,6 +120,8 @@ pub async fn scan_meta_only(ctx: &ScanContext, table: &TableInfo) -> ScanTableRe
         error: None,
         duration_ms: t0.elapsed().as_millis() as u64,
         findings_truncated: false,
+        row_analysis: Vec::new(),
+        sensitive_review_required,
     }
 }
 /// Full scan of one table: stream batches, run the rule engine per cell.
@@ -116,6 +141,8 @@ pub async fn scan_full(
         error,
         duration_ms: t0.elapsed().as_millis() as u64,
         findings_truncated: false,
+        row_analysis: Vec::new(),
+        sensitive_review_required: false,
     };
 
     let cols = match list_columns(ctx.kind, &ctx.pool, &table.schema, &table.name).await {
@@ -126,17 +153,32 @@ pub async fn scan_full(
         return empty(Some("table has no columns".into()));
     }
 
-    // Prefer the first primary-key column as the keyset key (stable, fast).
-    let key_column = cols
+    // Keep every PK column for row identification, while using the first
+    // non-binary PK as the keyset key (stable, fast). Non-PK binary columns are
+    // excluded from the SELECT entirely; binary PKs remain only for identification.
+    let pk_columns: Vec<String> = cols
         .iter()
-        .find(|c| c.is_primary_key)
+        .filter(|c| c.is_primary_key)
+        .map(|c| c.name.clone())
+        .collect();
+    let source_columns = cols
+        .iter()
+        .filter(|c| !is_binary_data_type(&c.data_type) || c.is_primary_key)
+        .cloned()
+        .collect::<Vec<_>>();
+    if source_columns.is_empty() {
+        return empty(None);
+    }
+    let key_column = source_columns
+        .iter()
+        .find(|c| c.is_primary_key && !is_binary_data_type(&c.data_type))
         .map(|c| c.name.clone());
 
     let source = ScanSource {
         kind: ctx.kind,
         schema: table.schema.clone(),
         table: table.name.clone(),
-        columns: cols.clone(),
+        columns: source_columns.clone(),
         key_column,
         batch_size: ctx.options.batch_size.max(1),
         max_rows: ctx.options.max_rows,
@@ -166,7 +208,24 @@ pub async fn scan_full(
         };
         rows_scanned += batch.rows.len() as u64;
         for row in &batch.rows {
-            for (ci, col) in cols.iter().enumerate() {
+            let mut pk_previews = Vec::with_capacity(pk_columns.len());
+            let mut pk_values = Vec::with_capacity(pk_columns.len());
+            for name in &pk_columns {
+                let value = source_columns
+                    .iter()
+                    .position(|c| &c.name == name)
+                    .and_then(|idx| row.cells.get(idx))
+                    .and_then(|cell| cell.value.as_deref())
+                    .unwrap_or("");
+                pk_previews.push(mask_value(value, PiiType::OtherPii));
+                // Raw PK values stay in RawExportRecord, never in ScanResult.
+                pk_values.push(value.to_string());
+            }
+            for (ci, col) in source_columns.iter().enumerate() {
+                // Binary PKs are retained above for row identification only.
+                if is_binary_data_type(&col.data_type) {
+                    continue;
+                }
                 let Some(cell) = row.cells.get(ci) else {
                     continue;
                 };
@@ -177,6 +236,7 @@ pub async fn scan_full(
                     table: Some(table.name.clone()),
                     column: Some(col.name.clone()),
                     column_type: Some(col.data_type.clone()),
+                    column_comment: col.comment.clone(),
                 };
                 for f in ctx.engine.scan_cell(value, &cx) {
                     if f.confidence < MIN_CONFIDENCE {
@@ -192,11 +252,25 @@ pub async fn scan_full(
                         }
                         break;
                     }
+                    let row_key = fingerprint(&row.row_key);
+                    handle.push_raw_export_record(RawExportRecord {
+                        schema: table.schema.clone(),
+                        table: table.name.clone(),
+                        row_no: row.row_no,
+                        row_key: row_key.clone(),
+                        pk_columns: pk_columns.clone(),
+                        pk_values: pk_values.clone(),
+                        column: col.name.clone(),
+                        value: value.to_string(),
+                        finding: f.clone(),
+                    });
                     findings.push(LocatedFinding {
                         row_no: row.row_no,
-                        // Privacy: the key column value is fingerprinted, never
-                        // stored/transmitted raw (same value → same fingerprint).
-                        row_key: fingerprint(&row.row_key),
+                        // The public result DTO contains only the fingerprint;
+                        // raw PK/cell values are kept separately for CSV export.
+                        row_key,
+                        pk_columns: pk_columns.clone(),
+                        pk_previews: pk_previews.clone(),
                         column: col.name.clone(),
                         masked_preview: mask_value(value, f.pii_type),
                         finding: f,
@@ -221,12 +295,30 @@ pub async fn scan_full(
         meta_risks: Vec::new(),
         error: None,
         duration_ms: t0.elapsed().as_millis() as u64,
-        findings_truncated: false,
+        findings_truncated: capped,
+        row_analysis: Vec::new(),
+        sensitive_review_required: false,
     };
+    super::row_analysis::refresh(&mut result);
     if capped {
         result.error = Some(format!(
             "findings cap ({MAX_FINDINGS_PER_TABLE}) reached; results truncated"
         ));
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_binary_data_type;
+
+    #[test]
+    fn binary_types_are_excluded_from_text_scanning() {
+        for data_type in ["bytea", "BLOB", "varbinary(16)", "longblob", "image"] {
+            assert!(is_binary_data_type(data_type), "{data_type}");
+        }
+        for data_type in ["text", "character varying(50)", "uuid", "timestamp"] {
+            assert!(!is_binary_data_type(data_type), "{data_type}");
+        }
+    }
 }

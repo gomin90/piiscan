@@ -24,6 +24,7 @@ reqwest.workspace = true
 futures.workspace = true
 tokio-stream.workspace = true
 sqlx.workspace = true
+tempfile.workspace = true
 # OS keychain credential storage (B2/M5). keyring 3.x ships NO backend by
 # default — without an explicit feature it silently uses the in-process mock
 # store (writes vanish). Pin the real backend per platform.
@@ -42,8 +43,6 @@ ort = { version = "=2.0.0-rc.15", optional = true }
 tokenizers = { version = "1", optional = true }
 llama-cpp-2 = { version = "0.1", optional = true }
 
-[dev-dependencies]
-tempfile.workspace = true
 
 [features]
 default = []

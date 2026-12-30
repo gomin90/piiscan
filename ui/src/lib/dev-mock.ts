@@ -16,6 +16,7 @@ import type {
   HubFileInfo,
   HubModel,
   InstalledModel,
+  ReleaseStatus,
   ScanResult,
   Settings,
   TableInfo,
@@ -251,6 +252,16 @@ async function invoke(cmd: string, args?: Args): Promise<unknown> {
       };
       return status;
     }
+
+    // ---- release update notification (demo only; never installs anything) ----
+    case 'check_for_updates':
+      return {
+        current_version: '0.8.3',
+        latest_version: 'v0.9.0',
+        release_url: 'https://github.com/gomin90/piiscan/releases/tag/v0.9.0',
+        published_at: null,
+        update_available: true,
+      } satisfies ReleaseStatus;
 
     // ---- scan ----
     case 'scan_start': {

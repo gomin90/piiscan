@@ -125,6 +125,14 @@ export interface DownloadProgress {
   total: number;
 }
 
+export interface ReleaseStatus {
+  current_version: string;
+  latest_version: string;
+  release_url: string;
+  published_at?: string | null;
+  update_available: boolean;
+}
+
 // ---- Scan types: canonical per docs/spec-ui.md REVISED block (backend-frozen) ----
 
 export type ScanMode = 'meta_only' | 'full';
@@ -168,12 +176,29 @@ export interface LocatedFinding {
   row_no: number;
   /** Salted fingerprint of the key column value — never the raw value. */
   row_key: string;
+  /** Primary-key metadata; values are masked, never raw. */
+  pk_columns?: string[];
+  pk_previews?: string[];
   column: string;
   /** Masked preview of the detected cell value (privacy::mask_value). */
   masked_preview?: string;
   finding: Finding;
   /** AI second-pass verdict: "confirmed" | "rule" | null (pass not run). */
   ai_verdict?: string | null;
+}
+
+export interface RowAnalysis {
+  row_no: number;
+  /** Salted fingerprint, never the raw row key. */
+  row_key: string;
+  has_pii: boolean;
+  /** Evidence flags; needs_review must be checked for confidence/context. */
+  has_direct_identifier: boolean;
+  has_identifying_pair: boolean;
+  has_sensitive_data: boolean;
+  needs_review: boolean;
+  pii_types: string[];
+  identifying_pairs: string[];
 }
 
 export interface MetaRisk {
@@ -214,6 +239,9 @@ export interface ScanTableResult {
   duration_ms: number;
   /** True when findings were truncated by the keep_detail_hits retention cap. */
   findings_truncated?: boolean;
+  /** Present for full scans; optional for compatibility with older payloads. */
+  row_analysis?: RowAnalysis[];
+  sensitive_review_required?: boolean;
 }
 
 export interface ScanResult {

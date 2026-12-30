@@ -14,3 +14,22 @@ npm-debug.log*
 
 # Model downloads (large, user-installed)
 /models/
+
+# Local application data / credentials (never commit)
+connections.json
+settings.json
+custom_rules.json
+models.json
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+runs/

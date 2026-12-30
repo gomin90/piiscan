@@ -3,7 +3,11 @@
 //! Thin command layer over piiscan-core: the webview (ui/index.html) talks
 //! to these `#[tauri::command]` functions; all scanning/model logic lives in
 //! the core crate. GUI is the primary interface (CLI is secondary).
+mod release;
+
 use std::collections::HashMap;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use piiscan_core::ai::{AiEngine, AiStatus};
@@ -20,6 +24,7 @@ use piiscan_core::scan::{
     start_scan, ScanContext, ScanHandle, ScanOptions, ScanProgress, ScanResult,
 };
 use tauri::{Emitter, State};
+use tauri_plugin_dialog::DialogExt;
 
 struct AppState {
     paths: AppPaths,
@@ -51,6 +56,7 @@ fn main() {
     };
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             connections_list,
@@ -74,6 +80,9 @@ fn main() {
             scan_progress,
             scan_cancel,
             scan_result,
+            export_report,
+            choose_export_path,
+            check_for_updates,
         ])
         .run(tauri::generate_context!())
         .expect("error while running piiscan");
@@ -374,4 +383,206 @@ fn scan_result(state: State<'_, AppState>, run_id: String) -> Result<Option<Scan
         .get(&run_id)
         .map(|h| h.result())
         .ok_or_else(|| format!("unknown run: {run_id}"))
+}
+
+/// Ask for a user-selected destination without blocking Tauri's main thread.
+#[tauri::command]
+async fn choose_export_path(
+    app: tauri::AppHandle,
+    format: String,
+) -> Result<Option<String>, String> {
+    let (extension, title) = match format.as_str() {
+        "html" => ("html", "HTML 보고서 저장"),
+        "csv" => ("csv", "원본 PII CSV 저장"),
+        "csv_masked" => ("csv", "마스킹 CSV 저장"),
+        _ => return Err("format must be html, csv, or csv_masked".into()),
+    };
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title(title)
+        .set_file_name(format!(
+            "piiscan-export-{}.{extension}",
+            uuid::Uuid::new_v4().simple()
+        ))
+        .add_filter(title, &[extension])
+        .save_file(move |path| {
+            let result: Result<Option<String>, String> = match path {
+                None => Ok(None),
+                Some(path) => path
+                    .into_path()
+                    .map(|path| Some(path.to_string_lossy().into_owned()))
+                    .map_err(|e| format!("invalid save path: {e}")),
+            };
+            let _ = tx.send(result);
+        });
+    let selected = rx
+        .await
+        .map_err(|_| "save dialog could not be opened".to_string())?;
+    selected
+}
+
+/// Write a report to a user-selected destination. HTML and masked CSV use only
+/// the public result DTO. The `csv` format is an explicit raw-PII export; raw
+/// records never cross the normal scan-result IPC boundary. `destination=None`
+/// retains the legacy private runs-directory fallback for older IPC clients.
+#[tauri::command]
+fn export_report(
+    state: State<'_, AppState>,
+    run_id: String,
+    format: String,
+    destination: Option<String>,
+) -> Result<String, String> {
+    let (result, raw_records) = {
+        let scans = state.scans.lock().expect("scans lock");
+        let handle = scans
+            .get(&run_id)
+            .ok_or_else(|| format!("unknown run: {run_id}"))?;
+        let result = handle
+            .result()
+            .ok_or_else(|| format!("scan result is not ready: {run_id}"))?;
+        let raw_records = if format == "csv" {
+            handle.raw_export_records()
+        } else {
+            Vec::new()
+        };
+        (result, raw_records)
+    };
+    let (extension, content) = match format.as_str() {
+        "html" => ("html", piiscan_core::report::render_html(&result)),
+        "csv" => (
+            "csv",
+            piiscan_core::report::render_csv_raw(&result, &raw_records),
+        ),
+        "csv_masked" => ("csv", piiscan_core::report::render_csv(&result)),
+        _ => return Err("format must be html, csv, or csv_masked".into()),
+    };
+    let path = match destination {
+        Some(destination) => selected_export_path(&destination, extension)?,
+        None => {
+            state.paths.ensure_dirs().map_err(|e| e.to_string())?;
+            state.paths.runs_dir().join(format!(
+                "piiscan-export-{}.{}",
+                uuid::Uuid::new_v4().simple(),
+                extension
+            ))
+        }
+    };
+    write_private(&path, content.as_bytes())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+fn selected_export_path(destination: &str, extension: &str) -> Result<PathBuf, String> {
+    let mut path = PathBuf::from(destination);
+    if !path.is_absolute() {
+        return Err("export destination must be an absolute path".into());
+    }
+    if path.extension().is_none() {
+        path.set_extension(extension);
+    }
+    let matches_extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case(extension));
+    if !matches_extension {
+        return Err(format!("export destination must end with .{extension}"));
+    }
+    if let Some(parent) = path.parent() {
+        if !parent.is_dir() {
+            return Err(format!(
+                "export directory does not exist: {}",
+                parent.display()
+            ));
+        }
+    }
+    Ok(path)
+}
+
+fn write_private(path: &Path, content: &[u8]) -> Result<(), String> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|e| format!("failed to create export {}: {e}", path.display()))?;
+    if let Err(e) = file.write_all(content).and_then(|_| file.flush()) {
+        // Windows may not delete a file while its handle is still open.
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(format!("failed to write export {}: {e}", path.display()));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn check_for_updates() -> Result<release::ReleaseStatus, String> {
+    release::latest_release_status().await
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::{selected_export_path, write_private};
+
+    #[test]
+    fn private_export_round_trip_and_permissions() {
+        let path = std::env::temp_dir().join(format!(
+            "piiscan-export-test-{}.html",
+            uuid::Uuid::new_v4().simple()
+        ));
+        write_private(&path, b"masked report").expect("write private export");
+        assert_eq!(std::fs::read(&path).expect("read export"), b"masked report");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path)
+                .expect("export metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        assert!(write_private(&path, b"replacement").is_err());
+        assert_eq!(
+            std::fs::read(&path).expect("read export after rejected overwrite"),
+            b"masked report"
+        );
+        std::fs::remove_file(path).expect("remove test export");
+    }
+
+    #[test]
+    fn selected_export_path_validates_destination() {
+        let root = std::env::temp_dir();
+        let destination = root.join("report.html").to_string_lossy().into_owned();
+        assert_eq!(
+            selected_export_path(&destination, "html").expect("valid HTML destination"),
+            root.join("report.html")
+        );
+        let without_extension = root.join("report").to_string_lossy().into_owned();
+        assert_eq!(
+            selected_export_path(&without_extension, "csv").expect("append CSV extension"),
+            root.join("report.csv")
+        );
+        assert!(selected_export_path("report.html", "html").is_err());
+        let wrong_extension = root.join("report.csv").to_string_lossy().into_owned();
+        assert!(selected_export_path(&wrong_extension, "html").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn selected_export_path_accepts_windows_absolute_path() {
+        let destination = r"C:\Users\Test User\report.html";
+        assert_eq!(
+            selected_export_path(destination, "html").expect("Windows HTML path"),
+            std::path::PathBuf::from(destination)
+        );
+        let without_extension = r"C:\Users\Test User\report";
+        assert_eq!(
+            selected_export_path(without_extension, "csv").expect("Windows CSV path"),
+            std::path::PathBuf::from(r"C:\Users\Test User\report.csv")
+        );
+    }
 }

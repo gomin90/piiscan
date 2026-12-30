@@ -11,14 +11,15 @@
 > // tables: "schema.table" 문자열 배열, 빈 배열 = 전체 테이블
 > interface ScanProgress { run_id: string; status: ScanStatus; current_table: string | null; tables_total: number; tables_done: number; rows_scanned: number; findings_total: number; rows_in_table: number; message: string }
 > interface Finding { pii_type: string; confidence: number; source: string; detail: string; span: [number, number] | null }
-> interface LocatedFinding { row_no: number; row_key: string; column: string; finding: Finding }
+> interface LocatedFinding { row_no: number; row_key: string; pk_columns?: string[]; pk_previews?: string[]; column: string; masked_preview?: string; finding: Finding; ai_verdict?: string | null }
 > interface MetaRisk { schema: string; table: string; column: string; data_type: string; comment: string | null; pii_type: string; reason: string; confidence: number }
 > interface ScanSummary { run_id: string; connection_label: string; mode: ScanMode; status: ScanStatus; started_at: string; finished_at: string | null; tables_total: number; tables_done: number; rows_scanned: number; findings_total: number; duration_ms: number; ai_review_applied: boolean; ai_notes: string[] }
-> interface ScanTableResult { schema: string; table: string; rows_scanned: number; columns_scanned: number; findings: LocatedFinding[]; meta_risks: MetaRisk[]; error: string | null; duration_ms: number }
+> interface RowAnalysis { row_no: number; row_key: string; has_pii: boolean; has_direct_identifier: boolean; has_identifying_pair: boolean; has_sensitive_data: boolean; needs_review: boolean; pii_types: string[]; identifying_pairs: string[] }
+> interface ScanTableResult { schema: string; table: string; rows_scanned: number; columns_scanned: number; findings: LocatedFinding[]; meta_risks: MetaRisk[]; error: string | null; duration_ms: number; row_analysis?: RowAnalysis[]; sensitive_review_required?: boolean }
 > interface ScanResult { summary: ScanSummary; tables: ScanTableResult[] }
 > ```
 >
-> ScanView: 진행률 = tables_done/tables_total, 상태 배지 = status. 결과 화면 = summary 카드 + 테이블별 아코디언(findings: "row N · col · pii_type (confidence, detail)", meta_risks: "col · pii_type (confidence, reason)", error 경고). 스캔 대상은 트리에서 체크한 "schema.table" 문자열들. key_column UI 없음.
+> ScanView: 진행률 = tables_done/tables_total, 상태 배지 = status. 결과 화면 = summary 카드 + 테이블별 아코디언(findings: table/row/column, PK columns + masked PK previews, row fingerprint, pii_type, confidence, readable reason + raw evidence, masked value; row_analysis: direct/pair/sensitive/needs-review badges; meta_risks: "col · pii_type (confidence, reason)"; error 경고). HTML과 `csv_masked`는 마스킹값만 포함합니다. `csv`는 사용자 명시 저장 전용의 원본 PII·PK CSV이며 사용자가 저장 대화상자에서 선택한 경로에 0600 권한으로 저장되며 기존 파일은 덮어쓰지 않습니다. 모델/AI UI와 AI reviewed 배지는 숨김; 백엔드 모델 API는 유지. 스캔 대상은 트리에서 체크한 "schema.table" 문자열들.
 > **작업 방식 주의: 각 파일은 editor 호출 1개로 통째로 작성할 것. 파일이 길면 part 파일 여러 개로 나눠 작성 후 `cat`으로 이어 붙일 것. chunk 끝 앵커 replace 편집 금지(이전 시도가 이 때문에 실패함).**
 
 너는 piiscan의 GUI 프론트엔드를 전담한다. 작업 디렉터리: `/Users/gomin/Workspace/piiscan/ui`.
@@ -58,6 +59,9 @@ GUI가 기본 인터페이스다 (CLI는 보조).
 - `scan_start(conn_id: string, options: ScanOptions) -> run_id: string`
 - `scan_progress(run_id) -> ScanProgress` (폴링 500ms 권장)
 - `scan_cancel(run_id)`, `scan_result(run_id) -> ScanResult | null`
+- `choose_export_path(format: "html"|"csv"|"csv_masked") -> selected absolute path | null` (native save dialog; cancel returns `null`)
+- `export_report(run_id: string, format: "html"|"csv"|"csv_masked", destination?: string) -> saved absolute path` (UI passes the dialog-selected path; omitted destination retains the private `runs` fallback; existing files are not overwritten; `html`/`csv_masked` are masked, `csv` is an explicit raw-PII export with raw PK/cell values)
+- `check_for_updates() -> ReleaseStatus` (settings-only manual check of public GitHub Release metadata; official release link only, no automatic download or installation)
 
 타입 필드(serde snake_case 그대로):
 - ConnectionConfig: `{id?, name, kind: "sqlite"|"postgres"|"mysql", host?, port?, user?, password?, database, path?(sqlite 파일경로), options?}` — 정확 필드는 Rust 확인 금지, 아래 "연결 폼" 섹션의 최소 필드 사용: name, kind, host, port, user, password, database, path.
@@ -87,7 +91,7 @@ GUI가 기본 인터페이스다 (CLI는 보조).
 │ 스테이텀바 (상태, 진행 요약, 버전)               │
 └──────────────────────────────────────────────┘
 ```
-- 액티비티바 아이콘(순서): ① 커넥션/탐색기 ② 스캔 ③ 모델 ④ 설정 ⑤ 결과
+- 액티비티바 아이콘(순서): ① 커넥션/탐색기 ② 스캔 ③ 설정 ④ 결과 (모델은 숨김)
 - 사이드바는 뷰별로 내용 교체. 우클릭 메뉴는 MVP에선 제외(버튼으로 대체).
 - 탭: 에디터 영역 상단에 열린 뷰 탭 (클릭 전환, × 닫기).
 - 하단 출력 패널(접기/펼치기): 스캔 로그 한 줄씩 (timestamp + level + message).

@@ -10,7 +10,7 @@
   - `db::metadata::{list_tables, list_columns, estimate_row_count, qualified_name, TableInfo, ColumnInfo}`
   - `db::connection::DbKind` (Serialize, Copy)
   - `rules::RuleEngine` — `RuleEngine::with_paths(&AppPaths)`, `scan_cell(&self, value: &str, ctx: &CellContext) -> Vec<Finding>`
-  - `rules::types::{PiiType, Finding, CellContext, VerdictSource, hint_keywords, column_type_boost}` — CellContext { table, column, column_type: Option<String> }, Finding { pii_type, confidence, source, detail, span }
+  - `rules::types::{PiiType, Taxonomy, Finding, CellContext, VerdictSource, hint_keywords, column_type_boost}` — CellContext { table, column, column_type, column_comment }, Finding { pii_type, confidence, source, detail, span }. `PiiType::taxonomy()` separates direct/combinatory/technical/sensitive identification strength; `is_sensitive()` is an independent review flag.
   - `privacy::{mask_value(value, pii) -> String, fingerprint(value) -> String, redact_for_log}`
   - `ai::AiEngine` — `judge_cells(&[JudgeItem]) -> Result<Vec<JudgeOutcome>>` (v0.1은 Err 반환이 정상 — graceful 처리 필수), `status() -> &AiStatus`; `ai::prompt::{JudgeRequest, build_prompt, parse_answer}`; `JudgeItem { id, column, masked_value, candidates: Vec<PiiType>, context_note }`
   - `config::{AppPaths, Settings, ReviewMode}` — Settings 필드: scan_batch_size, scan_max_rows, scan_sample_rate, keep_detail_hits, keep_detail_samples, ai_enabled, ai_review_mode, ai_max_reviews_per_run, ai_cell_batch_size
@@ -138,6 +138,6 @@ cargo check -p piiscan-app 2>&1 | tail -5        # 앱 크레이트 import도 �
 - `ScanMode { MetaOnly, Full }` (serde: "meta_only"|"full"), `ScanStatus { Pending, Running, Paused, Done, Failed, Cancelled }`
 - `ScanOptions { mode, tables: Vec<String>("schema.table" allowlist), batch_size, max_rows, sample_rate, ai_review, include_clean }`
 - `ScanProgress { run_id, status, current_table, tables_total, tables_done, rows_scanned, findings_total, rows_in_table, message }`
-- `ScanResult { summary: ScanSummary, tables: Vec<ScanTableResult> }`, `ScanTableResult { schema, table, rows_scanned, columns_scanned, findings: Vec<LocatedFinding>, meta_risks: Vec<MetaRisk>, error, duration_ms }`
+- `ScanResult { summary: ScanSummary, tables: Vec<ScanTableResult> }`, `ScanTableResult { schema, table, rows_scanned, columns_scanned, findings: Vec<LocatedFinding>, meta_risks: Vec<MetaRisk>, error, duration_ms, row_analysis: Vec<RowAnalysis>, sensitive_review_required: bool }`. `LocatedFinding` additionally carries `pk_columns` and masked `pk_previews`; raw PK/cell values are never serialized. `report::{render_html, render_csv}` exports only these masked result fields. `report::render_csv_raw` is a separate explicit export path backed by `ScanHandle::raw_export_records()`; raw records are capped with findings and are never sent through `scan_result` IPC. Row analysis uses only row number, salted row-key fingerprint, and PII types; it never needs raw cell values. Sensitive/biometric/medical/criminal/genetic/sexual-life/belief/labor-union detectors are metadata-hint review-grade findings, not claims of free-text semantic classification.
 - `start_scan(ctx) -> ScanHandle` (progress()/result()/cancel()/is_cancelled()/run()), `run_scan_once(ctx) -> ScanResult`
 - consumers: crates/app/src/main.rs (통과), crates/cli/src/main.rs (통과). consumers를 이 사양에 맞게 역수정하지 말 것.

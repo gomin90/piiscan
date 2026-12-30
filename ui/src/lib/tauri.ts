@@ -11,6 +11,7 @@ import type {
   ScanOptions,
   ScanProgress,
   ScanResult,
+  ReleaseStatus,
   Settings,
   TableInfo,
   TestResult,
@@ -54,6 +55,7 @@ export const api = {
   settingsGet: () => cmd<Settings>('settings_get'),
   settingsSave: (settings: Settings) => cmd<void>('settings_save', { settings }),
   aiStatus: () => cmd<AiStatus>('ai_status'),
+  checkForUpdates: () => cmd<ReleaseStatus>('check_for_updates'),
 
   // Scan
   scanStart: (connId: string, options: ScanOptions) =>
@@ -61,6 +63,13 @@ export const api = {
   scanProgress: (runId: string) => cmd<ScanProgress>('scan_progress', { runId }),
   scanCancel: (runId: string) => cmd<void>('scan_cancel', { runId }),
   scanResult: (runId: string) => cmd<ScanResult | null>('scan_result', { runId }),
+  chooseExportPath: (format: 'html' | 'csv' | 'csv_masked') =>
+    cmd<string | null>('choose_export_path', { format }),
+  exportReport: (
+    runId: string,
+    format: 'html' | 'csv' | 'csv_masked',
+    destination: string,
+  ) => cmd<string>('export_report', { runId, format, destination }),
 } as const;
 
 export type ApiName = keyof typeof api;

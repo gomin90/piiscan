@@ -1,5 +1,6 @@
 //! Scan pipeline: orchestration, run state, progress/cancellation, results.
 pub mod meta_scan;
+pub mod row_analysis;
 pub mod table_scan;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -56,6 +57,13 @@ pub struct ScanTableResult {
     /// True when findings were truncated by the retention cap
     /// (`settings.keep_detail_hits`); the raw rows keep being counted.
     pub findings_truncated: bool,
+    /// Row-level summaries for rows with at least one finding. The fields are
+    /// defaulted so older serialized results remain readable.
+    #[serde(default)]
+    pub row_analysis: Vec<row_analysis::RowAnalysis>,
+    /// True when cell findings or metadata risks require sensitive-data review.
+    #[serde(default)]
+    pub sensitive_review_required: bool,
 }
 
 /// A rule/AI finding located at a concrete row+column.
@@ -65,6 +73,12 @@ pub struct LocatedFinding {
     /// Salted fingerprint of the key column value (never the raw value),
     /// else `r<row_no>` fingerprint. Groups equal rows without leaking keys.
     pub row_key: String,
+    /// Primary-key column names, in table order. Empty for tables without a PK.
+    #[serde(default)]
+    pub pk_columns: Vec<String>,
+    /// Masked PK values in the same order as `pk_columns`; never raw PK values.
+    #[serde(default)]
+    pub pk_previews: Vec<String>,
     pub column: String,
     /// Masked preview of the detected cell value (`privacy::mask_value`).
     /// Never the raw value — safe for UI/reports.
@@ -74,6 +88,22 @@ pub struct LocatedFinding {
     /// (kept rule verdict). `None` when the AI pass did not run.
     #[serde(default)]
     pub ai_verdict: Option<String>,
+}
+
+/// Raw values retained only in memory for an explicit, user-requested CSV export.
+/// This type is never serialized into `ScanResult` or sent over Tauri IPC.
+/// The normal UI and HTML report continue to use masked DTO fields only.
+#[derive(Clone)]
+pub struct RawExportRecord {
+    pub schema: String,
+    pub table: String,
+    pub row_no: u64,
+    pub row_key: String,
+    pub pk_columns: Vec<String>,
+    pub pk_values: Vec<String>,
+    pub column: String,
+    pub value: String,
+    pub finding: Finding,
 }
 
 /// Metadata-level PII risk (no cell data read): column name/comment/type
@@ -138,6 +168,8 @@ struct ScanInner {
     progress: Mutex<ScanProgress>,
     cancel: AtomicBool,
     result: Mutex<Option<ScanResult>>,
+    /// Raw export records are capped together with `result.findings`.
+    raw_records: Mutex<Vec<RawExportRecord>>,
 }
 
 impl ScanInner {
@@ -203,6 +235,43 @@ impl ScanHandle {
 
     pub fn result(&self) -> Option<ScanResult> {
         self.inner.result.lock().expect("result lock").clone()
+    }
+
+    /// Return raw records for the app's explicit CSV export command only.
+    /// There is no Tauri command that serializes this method's return value.
+    pub fn raw_export_records(&self) -> Vec<RawExportRecord> {
+        self.inner
+            .raw_records
+            .lock()
+            .expect("raw export records lock")
+            .clone()
+    }
+
+    pub(crate) fn push_raw_export_record(&self, record: RawExportRecord) {
+        self.inner
+            .raw_records
+            .lock()
+            .expect("raw export records lock")
+            .push(record);
+    }
+
+    /// Keep the raw records aligned with a retention-capped finding list.
+    pub(crate) fn truncate_raw_export_records(&self, schema: &str, table: &str, keep: usize) {
+        let mut records = self
+            .inner
+            .raw_records
+            .lock()
+            .expect("raw export records lock");
+        let mut seen = 0usize;
+        records.retain(|record| {
+            if record.schema == schema && record.table == table {
+                let keep_record = seen < keep;
+                seen += 1;
+                keep_record
+            } else {
+                true
+            }
+        });
     }
 
     pub fn cancel(&self) {
@@ -277,11 +346,15 @@ impl ScanHandle {
                     }
                 }
             };
+            // Recompute row summaries after the optional AI metadata pass so
+            // confidence/verdict updates are reflected without raw values.
+            row_analysis::refresh(&mut table_result);
             // Retention cap (settings.keep_detail_hits): bound findings kept
             // per run. Excess is truncated and surfaced via the display field.
             if retention_hits > 0 && findings_total + table_result.findings.len() > retention_hits {
                 let keep = retention_hits.saturating_sub(findings_total);
                 table_result.findings.truncate(keep);
+                handle.truncate_raw_export_records(&t.schema, &t.name, keep);
                 table_result.findings_truncated = true;
                 let note =
                     format!("keep_detail_hits cap ({retention_hits}) reached; findings truncated");
@@ -436,6 +509,7 @@ pub fn start_scan(ctx: Arc<ScanContext>) -> ScanHandle {
             }),
             cancel: AtomicBool::new(false),
             result: Mutex::new(None),
+            raw_records: Mutex::new(Vec::new()),
         }),
     };
     let h = handle.clone();
@@ -481,6 +555,8 @@ mod tests {
         LocatedFinding {
             row_no: row,
             row_key: "abcdef012345".into(),
+            pk_columns: vec!["id".into()],
+            pk_previews: vec!["*".into()],
             column: col.into(),
             masked_preview: "9501**-1******".into(),
             finding: Finding {

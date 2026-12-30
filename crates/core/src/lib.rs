@@ -22,6 +22,7 @@ pub mod config;
 pub mod db;
 pub mod models;
 pub mod privacy;
+pub mod report;
 pub mod rules;
 pub mod scan;
 pub mod util;

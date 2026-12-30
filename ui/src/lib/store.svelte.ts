@@ -10,12 +10,11 @@ import type {
   ScanProgress,
   ScanResult,
   Settings,
-  AiStatus,
 } from './types';
 
-export type ActivityView = 'connections' | 'scan' | 'models' | 'settings' | 'results';
+export type ActivityView = 'connections' | 'scan' | 'settings' | 'results';
 
-export type TabKind = 'columns' | 'scan' | 'models' | 'settings' | 'result';
+export type TabKind = 'columns' | 'scan' | 'settings' | 'result';
 
 export interface Tab {
   id: string;
@@ -74,7 +73,6 @@ class Store {
   connections = $state<ConnectionConfig[]>([]);
   activeConnectionId = $state<string | null>(null);
   settings = $state<Settings | null>(null);
-  aiStatus = $state<AiStatus | null>(null);
 
   // --- Scan state: targets are "schema.table" strings checked in the tree ---
   scanTargets = $state<string[]>([]);
@@ -122,7 +120,6 @@ class Store {
     // keep the activity bar in sync with the opened/focused tab (UX review P1)
     const actMap: Partial<Record<TabKind, ActivityView>> = {
       scan: 'scan',
-      models: 'models',
       settings: 'settings',
       result: 'results',
     };
@@ -162,7 +159,6 @@ class Store {
   selectActivity(view: ActivityView): void {
     this.activity = view;
     if (view === 'scan') this.openTab({ id: 'tab-scan', kind: 'scan', title: this.tr('scan') });
-    else if (view === 'models') this.openTab({ id: 'tab-models', kind: 'models', title: this.tr('models') });
     else if (view === 'settings') this.openTab({ id: 'tab-settings', kind: 'settings', title: this.tr('settings') });
     else if (view === 'results') {
       const latest = this.scanResults[this.scanResults.length - 1];
@@ -397,20 +393,11 @@ class Store {
       await api.settingsSave(settings);
       this.settings = settings;
       this.lang = settings.language === 'en' ? 'en' : 'ko';
-      await this.refreshAiStatus();
       this.setStatus(this.tr('save'), 'ok');
       return true;
     } catch (e) {
       this.error(e, 'settings_save');
       return false;
-    }
-  }
-
-  async refreshAiStatus(): Promise<void> {
-    try {
-      this.aiStatus = await api.aiStatus();
-    } catch (e) {
-      this.error(e, 'ai_status');
     }
   }
 
@@ -434,7 +421,6 @@ class Store {
     });
     await this.refreshSettings();
     await this.refreshConnections();
-    await this.refreshAiStatus();
     this.info('piiscan UI ready');
   }
 }

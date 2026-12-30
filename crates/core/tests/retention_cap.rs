@@ -9,7 +9,7 @@ use piiscan_core::config::{save_settings, AppPaths, Settings};
 use piiscan_core::db::{ConnectionConfig, DbKind, PoolCache};
 use piiscan_core::models::ModelManager;
 use piiscan_core::rules::RuleEngine;
-use piiscan_core::scan::{run_scan_once, ScanContext, ScanMode, ScanOptions};
+use piiscan_core::scan::{start_scan, ScanContext, ScanMode, ScanOptions};
 
 #[tokio::test]
 async fn keep_detail_hits_cap_truncates_and_flags() {
@@ -83,7 +83,15 @@ async fn keep_detail_hits_cap_truncates_and_flags() {
         label: "test-retention".into(),
     });
 
-    let result = run_scan_once(ctx).await;
+    let handle = start_scan(ctx);
+    loop {
+        if handle.progress().status.is_terminal() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let result = handle.result().expect("scan result");
+    let raw_records = handle.raw_export_records();
     let t = result
         .tables
         .iter()
@@ -105,4 +113,12 @@ async fn keep_detail_hits_cap_truncates_and_flags() {
         "cap note missing in error field: {:?}",
         t.error
     );
+    // Raw export records follow the same retention cap and retain the raw PK.
+    assert_eq!(raw_records.len(), t.findings.len());
+    assert_eq!(raw_records[0].value, "user0@example.com");
+    assert_eq!(raw_records[0].pk_values, ["0"]);
+    let raw_csv = piiscan_core::report::render_csv_raw(&result, &raw_records);
+    assert!(raw_csv.contains("user0@example.com"));
+    let json = serde_json::to_string(&result).expect("serialize result");
+    assert!(!json.contains("user0@example.com"));
 }

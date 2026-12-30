@@ -117,10 +117,14 @@ impl super::Detector for SecretDetector {
             let tok = m.as_str();
             let has_digit = tok.chars().any(|c| c.is_ascii_digit());
             let has_letter = tok.chars().any(|c| c.is_ascii_alphabetic());
-            if has_digit && has_letter && shannon_entropy(tok) >= 3.5 {
-                let conf = if hinted { 0.75 } else { 0.45 };
-                out.push(mk(conf, "high_entropy_token", Some((m.start(), m.end()))));
+            // Generic high entropy is not proof of a credential: receipt
+            // numbers, hashes of unrelated data, and IDs often have the same
+            // shape. Known token formats above remain detectable anywhere;
+            // generic entropy requires an explicit secret-like column hint.
+            if !hinted || !has_digit || !has_letter || shannon_entropy(tok) < 3.5 {
+                continue;
             }
+            out.push(mk(0.75, "high_entropy_token", Some((m.start(), m.end()))));
         }
 
         // Password-like column: the value itself is a credential.
@@ -137,4 +141,32 @@ impl super::Detector for SecretDetector {
 
 pub fn detectors() -> Vec<Box<dyn super::Detector>> {
     vec![Box::new(SecretDetector)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rules::Detector;
+
+    #[test]
+    fn generic_entropy_requires_secret_context() {
+        let d = SecretDetector;
+        let token = "a1b2C3d4E5f6G7h8I9j0";
+        assert!(d
+            .detect(token, &CellContext::new("t", "receipt_number"))
+            .is_empty());
+        assert!(!d
+            .detect(token, &CellContext::new("t", "api_key"))
+            .is_empty());
+    }
+
+    #[test]
+    fn known_token_format_does_not_require_column_hint() {
+        let d = SecretDetector;
+        let findings = d.detect(
+            "ghp_123456789012345678901234567890123456",
+            &CellContext::new("t", "notes"),
+        );
+        assert!(findings.iter().any(|f| f.detail == "github_token"));
+    }
 }

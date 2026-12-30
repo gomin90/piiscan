@@ -171,4 +171,21 @@ mod tests {
         assert!(!m.contains("gomin@"));
         assert!(m.ends_with("@example.com"));
     }
+
+    #[test]
+    fn technical_identifier_previews_are_masked() {
+        for (raw, pii) in [
+            ("192.168.0.23", PiiType::IpAddress),
+            ("01:23:45:67:89:ab", PiiType::MacAddress),
+            ("123e4567-e89b-12d3-a456-426614174000", PiiType::Uuid),
+            ("12-345678-9012", PiiType::InsuranceNo),
+            ("당뇨", PiiType::MedicalData),
+            ("지문", PiiType::Biometric),
+            ("전과", PiiType::CriminalHistory),
+        ] {
+            let masked = mask_value(raw, pii);
+            assert!(!masked.contains(raw), "raw value leaked: {masked}");
+            assert!(masked.contains('*'), "preview was not masked: {masked}");
+        }
+    }
 }

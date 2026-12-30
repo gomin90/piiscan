@@ -166,6 +166,15 @@ impl super::Detector for BizRegDetector {
                     || t.contains("사업자")
             })
             .unwrap_or(false);
+        let value_hint = ["사업자", "사업자등록", "법인", "등록번호"]
+            .iter()
+            .any(|keyword| value.contains(keyword));
+        // A bare 10-digit run is also common in phone numbers, budgets, and
+        // opaque identifiers. Do not label it a business registration number
+        // without column, table, or explicit value context.
+        if !col_hint && !tbl_hint && !value_hint {
+            return Vec::new();
+        }
         let mut out = Vec::new();
         for m in bounded_find_iter(re, value, |c| c.is_ascii_digit()) {
             let digits: String = m.as_str().chars().filter(|c| c.is_ascii_digit()).collect();
@@ -315,5 +324,14 @@ mod tests {
         let p = PassportDetector;
         assert_eq!(p.detect("MS12345671", &ctx_col("x")).len(), 1);
         assert_eq!(p.detect("AB1234567", &ctx_col("여권번호")).len(), 1);
+    }
+
+    #[test]
+    fn business_number_requires_context() {
+        let d = BizRegDetector;
+        assert!(d.detect("124-81-00989", &ctx_col("x")).is_empty());
+        assert!(!d
+            .detect("사업자등록번호 124-81-00989", &ctx_col("notes"))
+            .is_empty());
     }
 }

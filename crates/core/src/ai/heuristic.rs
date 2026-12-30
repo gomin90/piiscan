@@ -7,7 +7,7 @@
 //! runtime required). A strong metadata match confirms a candidate; otherwise the
 //! rule verdict stands (chosen = None).
 use super::{JudgeItem, JudgeOutcome};
-use crate::rules::PiiType;
+use crate::rules::{hint_text_matches, PiiType};
 
 /// Column metadata fed to the judge (mirrors `db::metadata::ColumnInfo` fields
 /// the judge needs). Kept separate so the AI layer does not depend on the DB.
@@ -38,7 +38,17 @@ fn hints(t: PiiType) -> &'static [&'static str] {
         BizRegNo => &["business", "biz", "사업자", "corp"],
         CreditCardNumber => &["card", "카드", "credit"],
         BankAccountNumber => &["account", "계좌", "bank"],
-        InsuranceNo => &["insurance", "보험"],
+        InsuranceNo => &[
+            "insurance",
+            "insurance_no",
+            "insurance_number",
+            "health_insurance",
+            "nhi",
+            "보험",
+            "보험번호",
+            "건강보험",
+            "건보",
+        ],
         PhoneNumber => &["phone", "tel", "mobile", "cell", "전화", "휴대", "연락처"],
         EmailAddress => &["email", "mail", "이메일"],
         FullName => &["full_name", "fullname", "성명", "이름"],
@@ -47,6 +57,9 @@ fn hints(t: PiiType) -> &'static [&'static str] {
         GeoLocation => &["lat", "lon", "lng", "geo", "좌표"],
         DeviceIdentifier => &["imei", "device"],
         TelecomIdentifier => &["imsi", "telecom"],
+        IpAddress => &["ip", "ip_address", "ipaddr", "client_ip", "ip주소"],
+        MacAddress => &["mac", "mac_address", "macaddr", "mac_addr", "mac주소"],
+        Uuid => &["uuid", "guid", "고유식별자", "unique_id"],
         SecretCredential => &[
             "secret",
             "token",
@@ -56,6 +69,24 @@ fn hints(t: PiiType) -> &'static [&'static str] {
             "apikey",
             "credential",
         ],
+        Biometric => &["biometric", "생체", "지문", "홍채", "얼굴", "음성"],
+        MedicalData => &[
+            "medical",
+            "diagnosis",
+            "진단",
+            "질환",
+            "처방",
+            "검사결과",
+            "의료",
+        ],
+        CriminalHistory => &["criminal", "crime", "범죄", "전과", "수사"],
+        GeneticInfo => &["genetic", "dna", "genome", "유전", "게놈"],
+        SexualLife => &["sexual", "sex_life", "성적", "성생활"],
+        Belief => &["religion", "belief", "political", "종교", "사상", "정치"],
+        LaborUnion => &["labor_union", "union", "노조", "노동조합"],
+        PostalCode => &["postal", "postcode", "zipcode", "zip", "우편번호"],
+        SerialNumber => &["serial", "serial_no", "sn", "시리얼", "일련번호"],
+        CustomIdentifier => &["custom_id", "custom_identifier", "커스텀식별자"],
         OtherPii => &[],
     }
 }
@@ -63,7 +94,7 @@ fn hints(t: PiiType) -> &'static [&'static str] {
 /// True when the column metadata strongly suggests this PII type.
 pub fn meta_confident(meta: &ColumnMeta, t: PiiType) -> bool {
     let hay = meta.haystack();
-    hints(t).iter().any(|k| hay.contains(k))
+    hints(t).iter().any(|k| hint_text_matches(&hay, k))
 }
 
 /// Run the deterministic second pass. Returns one outcome per item (same order).
@@ -150,5 +181,15 @@ mod tests {
         };
         let out = judge(&items, &[meta]);
         assert_eq!(out[0].chosen, Some(PiiType::PhoneNumber));
+    }
+
+    #[test]
+    fn network_hints_are_token_aware() {
+        assert!(!meta_confident(&col("script"), PiiType::IpAddress));
+        assert!(meta_confident(&col("client_ip"), PiiType::IpAddress));
+        assert!(!meta_confident(&col("machine"), PiiType::MacAddress));
+        assert!(meta_confident(&col("mac_address"), PiiType::MacAddress));
+        assert!(meta_confident(&col("uuid"), PiiType::Uuid));
+        assert!(!meta_confident(&col("guideline"), PiiType::Uuid));
     }
 }

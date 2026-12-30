@@ -22,7 +22,7 @@ pub enum PiiType {
     CreditCardNumber,
     /// 은행계좌번호
     BankAccountNumber,
-    /// 건강보험번호 (13-digit family, shares shape with Srn)
+    /// 건강보험번호 (12/13-digit family; dashed NHI shape is also supported)
     InsuranceNo,
     /// 전화번호 (휴대폰/유선/대표번호)
     PhoneNumber,
@@ -40,10 +40,49 @@ pub enum PiiType {
     DeviceIdentifier,
     /// IMSI (이동통신 가입자 식별자)
     TelecomIdentifier,
+    /// IP address (IPv4/IPv6)
+    IpAddress,
+    /// MAC address (48-bit or 64-bit)
+    MacAddress,
+    /// UUID/GUID identifier
+    Uuid,
     /// API key / token / password 등 자격증명
     SecretCredential,
+    /// 생체정보 (지문·홍채·얼굴·음성 등)
+    Biometric,
+    /// 진단·처방·검사 결과 등 의료/건강 정보
+    MedicalData,
+    /// 범죄경력 및 수사 관련 정보
+    CriminalHistory,
+    /// 유전정보·DNA·게놈 정보
+    GeneticInfo,
+    /// 성적 생활/성적 지향 등 민감정보
+    SexualLife,
+    /// 사상·종교·정치적 신념 등 민감정보
+    Belief,
+    /// 노동조합 가입·탈퇴 등 민감정보
+    LaborUnion,
+    /// 우편번호
+    PostalCode,
+    /// 제품/기기 일련번호
+    SerialNumber,
+    /// 사용자 정의 식별자 (custom_rules.json으로 보완)
+    CustomIdentifier,
     /// 기타/미분류
     OtherPii,
+}
+
+/// Identification strength, kept separate from the existing domain `Category`.
+/// A type can also be sensitive (for example Biometric is both direct and
+/// sensitive); use `is_sensitive()` for that independent flag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Taxonomy {
+    Direct,
+    Combinatory,
+    Technical,
+    Sensitive,
+    Other,
 }
 
 impl PiiType {
@@ -67,7 +106,20 @@ impl PiiType {
             GeoLocation => "위도/경도",
             DeviceIdentifier => "IMEI",
             TelecomIdentifier => "IMSI",
+            IpAddress => "IP 주소",
+            MacAddress => "MAC 주소",
+            Uuid => "UUID",
             SecretCredential => "자격증명(키/토큰)",
+            Biometric => "생체정보",
+            MedicalData => "의료·건강 정보",
+            CriminalHistory => "범죄경력",
+            GeneticInfo => "유전정보",
+            SexualLife => "성적 생활/성적 지향",
+            Belief => "사상·종교·정치적 신념",
+            LaborUnion => "노동조합 가입·탈퇴",
+            PostalCode => "우편번호",
+            SerialNumber => "일련번호",
+            CustomIdentifier => "사용자 정의 식별자",
             OtherPii => "기타 개인정보",
         }
     }
@@ -92,9 +144,59 @@ impl PiiType {
             GeoLocation => "Geo location",
             DeviceIdentifier => "IMEI",
             TelecomIdentifier => "IMSI",
+            IpAddress => "IP address",
+            MacAddress => "MAC address",
+            Uuid => "UUID",
             SecretCredential => "Secret credential",
+            Biometric => "Biometric data",
+            MedicalData => "Medical/health data",
+            CriminalHistory => "Criminal history",
+            GeneticInfo => "Genetic information",
+            SexualLife => "Sexual life/orientation",
+            Belief => "Belief/religion/political opinion",
+            LaborUnion => "Labor union membership",
+            PostalCode => "Postal code",
+            SerialNumber => "Serial number",
+            CustomIdentifier => "Custom identifier",
             OtherPii => "Other PII",
         }
+    }
+
+    /// Direct identifiers can identify a person without another attribute;
+    /// combinatory identifiers need row context. Technical identifiers are
+    /// format evidence and are not automatically personal data.
+    pub fn taxonomy(self) -> Taxonomy {
+        use PiiType::*;
+        match self {
+            Srn | ForeignerRegNo | PassportNo | DriverLicenseNo | UsSsn | BizRegNo
+            | CreditCardNumber | BankAccountNumber | InsuranceNo | DeviceIdentifier
+            | TelecomIdentifier | Biometric => Taxonomy::Direct,
+            PhoneNumber | EmailAddress | FullName | StreetAddress | DateOfBirth | GeoLocation
+            | PostalCode | SerialNumber | CustomIdentifier => Taxonomy::Combinatory,
+            IpAddress | MacAddress | Uuid => Taxonomy::Technical,
+            MedicalData | CriminalHistory | GeneticInfo | SexualLife | Belief | LaborUnion
+            | SecretCredential => Taxonomy::Sensitive,
+            OtherPii => Taxonomy::Other,
+        }
+    }
+
+    /// Sensitive information requires human/contextual review even when the
+    /// column hint is strong. Biometric and insurance identifiers are also
+    /// sensitive data in addition to being direct identifiers.
+    pub fn is_sensitive(self) -> bool {
+        use PiiType::*;
+        matches!(
+            self,
+            Biometric
+                | InsuranceNo
+                | MedicalData
+                | CriminalHistory
+                | GeneticInfo
+                | SexualLife
+                | Belief
+                | LaborUnion
+                | SecretCredential
+        )
     }
 
     pub fn category(self) -> Category {
@@ -105,9 +207,14 @@ impl PiiType {
             }
             CreditCardNumber | BankAccountNumber | InsuranceNo => Category::Financial,
             PhoneNumber | EmailAddress => Category::Contact,
-            FullName | DateOfBirth | StreetAddress | GeoLocation => Category::Identity,
-            DeviceIdentifier | TelecomIdentifier => Category::Device,
+            FullName | DateOfBirth | StreetAddress | GeoLocation | IpAddress | Uuid => {
+                Category::Identity
+            }
+            DeviceIdentifier | TelecomIdentifier | MacAddress => Category::Device,
             SecretCredential => Category::Credential,
+            Biometric | MedicalData | CriminalHistory | GeneticInfo | SexualLife | Belief
+            | LaborUnion => Category::Sensitive,
+            PostalCode | SerialNumber | CustomIdentifier => Category::Identity,
             OtherPii => Category::Other,
         }
     }
@@ -121,6 +228,7 @@ pub enum Category {
     Identity,
     Device,
     Credential,
+    Sensitive,
     Other,
 }
 
@@ -153,6 +261,24 @@ pub struct CellContext {
     pub table: Option<String>,
     pub column: Option<String>,
     pub column_type: Option<String>,
+    /// Column comment is used only as metadata evidence. It is never copied
+    /// into findings or masked previews.
+    pub column_comment: Option<String>,
+}
+
+/// Match a metadata hint without treating short network keywords as
+/// substrings of unrelated words (for example, `ip` in `script` or `mac` in
+/// `machine`). Other keywords retain the existing substring behavior.
+pub fn hint_text_matches(text: &str, keyword: &str) -> bool {
+    if matches!(keyword, "ip" | "mac" | "guid" | "sn" | "zip") {
+        return text.match_indices(keyword).any(|(start, _)| {
+            let before = text[..start].chars().next_back();
+            let after = text[start + keyword.len()..].chars().next();
+            before.is_none_or(|c| !c.is_ascii_alphanumeric())
+                && after.is_none_or(|c| !c.is_ascii_alphanumeric())
+        });
+    }
+    text.contains(keyword)
 }
 
 impl CellContext {
@@ -161,7 +287,25 @@ impl CellContext {
             table: Some(table.into()),
             column: Some(column.into()),
             column_type: None,
+            column_comment: None,
         }
+    }
+
+    pub fn with_comment(mut self, comment: impl Into<String>) -> Self {
+        self.column_comment = Some(comment.into());
+        self
+    }
+
+    /// Match both the column name and its comment. This is deliberately limited
+    /// to metadata hints; it does not classify the semantic content of a cell.
+    pub fn metadata_matches(&self, keywords: &[&str]) -> bool {
+        if self.column_matches(keywords) {
+            return true;
+        }
+        self.column_comment.as_deref().is_some_and(|comment| {
+            let lower = comment.to_lowercase();
+            keywords.iter().any(|k| hint_text_matches(&lower, k))
+        })
     }
 
     /// True when the column name contains any of the given keywords
@@ -171,7 +315,7 @@ impl CellContext {
             return false;
         };
         let lower = col.to_lowercase();
-        keywords.iter().any(|k| lower.contains(k))
+        keywords.iter().any(|k| hint_text_matches(&lower, k))
     }
 }
 
@@ -187,7 +331,17 @@ pub fn hint_keywords(pii: PiiType) -> &'static [&'static str] {
         BizRegNo => &["사업자", "business", "biz", "고유번호"],
         CreditCardNumber => &["카드", "card", "credit", "pan"],
         BankAccountNumber => &["계좌", "account", "bank", "accno", "acc_no"],
-        InsuranceNo => &["보험", "insurance", "건보", "health"],
+        InsuranceNo => &[
+            "보험",
+            "보험번호",
+            "건강보험",
+            "insurance",
+            "insurance_no",
+            "insurance_number",
+            "health_insurance",
+            "nhi",
+            "건보",
+        ],
         PhoneNumber => &["전화", "phone", "mobile", "휴대", "tel", "연락처", "hp"],
         EmailAddress => &["이메일", "email", "e_mail", "mail"],
         FullName => &[
@@ -206,6 +360,9 @@ pub fn hint_keywords(pii: PiiType) -> &'static [&'static str] {
         ],
         DeviceIdentifier => &["imei", "단말", "device"],
         TelecomIdentifier => &["imsi", "msisdn", "telecom"],
+        IpAddress => &["ip", "ip_address", "ipaddr", "client_ip", "ip주소"],
+        MacAddress => &["mac", "mac_address", "macaddr", "mac_addr", "mac주소"],
+        Uuid => &["uuid", "guid", "고유식별자", "unique_id"],
         SecretCredential => &[
             "비밀",
             "secret",
@@ -220,6 +377,60 @@ pub fn hint_keywords(pii: PiiType) -> &'static [&'static str] {
             "private_key",
             "암호",
             "비밀번호",
+        ],
+        Biometric => &[
+            "biometric",
+            "생체",
+            "지문",
+            "홍채",
+            "얼굴",
+            "음성",
+            "fingerprint",
+            "iris",
+            "facial",
+            "voiceprint",
+        ],
+        MedicalData => &[
+            "medical",
+            "diagnosis",
+            "diagnosis_code",
+            "prescription",
+            "lab_result",
+            "진단",
+            "질환",
+            "처방",
+            "검사결과",
+            "의료",
+            "병명",
+        ],
+        CriminalHistory => &["criminal", "crime", "investigation", "범죄", "전과", "수사"],
+        GeneticInfo => &["genetic", "dna", "genome", "유전", "게놈"],
+        SexualLife => &["sexual", "sex_life", "sexlife", "성적", "성생활"],
+        Belief => &[
+            "religion",
+            "belief",
+            "political",
+            "thought",
+            "종교",
+            "사상",
+            "정치",
+            "이념",
+        ],
+        LaborUnion => &["labor_union", "labour_union", "union", "노조", "노동조합"],
+        PostalCode => &["postal", "postcode", "zipcode", "zip", "우편번호", "우편"],
+        SerialNumber => &[
+            "serial",
+            "serialno",
+            "serial_no",
+            "sn",
+            "시리얼",
+            "일련번호",
+        ],
+        CustomIdentifier => &[
+            "custom_id",
+            "custom_identifier",
+            "user_defined_id",
+            "커스텀식별자",
         ],
         OtherPii => &[],
     }
@@ -242,7 +453,10 @@ pub fn column_type_boost(ctx: &CellContext, pii: PiiType) -> f64 {
         | PiiType::FullName
         | PiiType::StreetAddress
         | PiiType::SecretCredential
-        | PiiType::GeoLocation => {
+        | PiiType::GeoLocation
+        | PiiType::IpAddress
+        | PiiType::MacAddress
+        | PiiType::Uuid => {
             if is_numeric {
                 0.8
             } else {
@@ -266,5 +480,23 @@ pub fn column_type_boost(ctx: &CellContext, pii: PiiType) -> f64 {
             }
         }
         _ => 1.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn taxonomy_layers_and_sensitive_flags_are_explicit() {
+        assert_eq!(PiiType::Srn.taxonomy(), Taxonomy::Direct);
+        assert_eq!(PiiType::FullName.taxonomy(), Taxonomy::Combinatory);
+        assert_eq!(PiiType::IpAddress.taxonomy(), Taxonomy::Technical);
+        assert_eq!(PiiType::MedicalData.taxonomy(), Taxonomy::Sensitive);
+        assert!(PiiType::Biometric.is_sensitive());
+        assert_eq!(
+            serde_json::to_string(&PiiType::MedicalData).unwrap(),
+            "\"medical_data\""
+        );
     }
 }

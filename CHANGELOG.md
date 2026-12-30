@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 Version line inherited from the legacy Python piiscan (v0.7.x, preserved on the
 `legacy-py` branch and its tags); the Rust rewrite picks up at 0.8.0.
 
+## [0.8.3] - 2026-12-30
+
+### Added
+- Settings-based GitHub Release version check with an official release link; no automatic download or installation.
+- Reproducible shield mascot application icons for macOS, Windows, and Linux assets.
+- User-selected HTML report and CSV export destinations, expanded PII taxonomy, sensitive-data review metadata, and row-level identifiability analysis.
+
 ## [0.8.2] - 2026-12-30
 
 ### Added

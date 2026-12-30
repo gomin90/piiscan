@@ -1,10 +1,10 @@
 //! Application configuration & persistent settings.
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 #[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::DirBuilderExt;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -148,26 +148,6 @@ pub fn save_settings(paths: &AppPaths, settings: &Settings) -> Result<()> {
     write_json_atomic(&paths.settings_file(), settings)
 }
 
-/// Unique temp-file name for `path`: `{stem}.{pid}.{nanos}.{uuid8}.tmp`.
-/// A fixed `{stem}.tmp` name collides across concurrent writers (S4); pid +
-/// nanos + uuid make every call collision-proof even within one process.
-fn tmp_name_for(path: &Path) -> PathBuf {
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "piiscan".into());
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let uuid = uuid::Uuid::new_v4().to_string();
-    let tag = &uuid[..8];
-    path.with_file_name(format!(
-        "{stem}.{id}.{nanos}.{tag}.tmp",
-        id = std::process::id()
-    ))
-}
-
 /// Cross-process advisory lock around JSON writes (S4 remainder: GUI and CLI
 /// sharing one PIISCAN_HOME must not interleave writes). A sidecar
 /// `<path>.lock` file created with `create_new`; contenders wait up to ~2 s.
@@ -221,27 +201,36 @@ impl Drop for WriteLock {
 }
 
 /// Atomic JSON write helper used by all stores.
-/// The temp file is unique per call and opened with `create_new(true)`; on
-/// unix it is 0o600 so credentials/settings are never world-readable between
-/// write and rename (R3). A cross-process lock serializes writers (S4).
+/// `NamedTempFile` creates a unique file in the destination directory and its
+/// `persist` operation replaces an existing destination on both Unix and
+/// Windows. On Unix the temporary file is explicitly owner-only (0o600).
+/// A cross-process lock serializes writers (S4).
 pub fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<()> {
     let _lock = WriteLock::acquire(path);
-    if let Some(parent) = path.parent() {
-        create_dir_private(parent)?;
-    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    create_dir_private(parent)?;
     let text = serde_json::to_string_pretty(value)?;
-    let tmp = tmp_name_for(path);
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
+    let mut file = tempfile::NamedTempFile::new_in(parent)
+        .with_context(|| format!("failed to create temporary file in {}", parent.display()))?;
     #[cfg(unix)]
     {
-        opts.mode(0o600);
+        use std::os::unix::fs::PermissionsExt;
+        file.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o600))
+            .context("failed to set temporary file permissions")?;
     }
-    let mut file = opts.open(&tmp)?;
     file.write_all(text.as_bytes())?;
     file.flush()?;
-    drop(file);
-    std::fs::rename(&tmp, path)?;
+    let tmp = file.into_temp_path();
+    // TempPath::persist uses the platform's atomic replace operation. If it
+    // fails, dropping the error also removes the temporary file instead of
+    // leaving a credential-bearing temp file behind on Windows.
+    tmp.persist(path)
+        .map_err(|e| e.error)
+        .with_context(|| format!("failed to replace {}", path.display()))?;
     Ok(())
 }
 
@@ -376,14 +365,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tmp_name_is_unique_per_call() {
-        let p = Path::new("/nonexistent/dir/settings.json");
-        let a = tmp_name_for(p);
-        let b = tmp_name_for(p);
-        assert_ne!(a, b, "temp names must never repeat");
-        let name = a.file_name().unwrap().to_string_lossy().into_owned();
-        assert!(name.starts_with("settings."));
-        assert!(name.ends_with(".tmp"));
+    fn atomic_write_replaces_existing_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let p = dir.path().join("settings.json");
+        write_json_atomic(&p, &serde_json::json!({"version": 1})).expect("first write");
+        write_json_atomic(&p, &serde_json::json!({"version": 2})).expect("replacement write");
+        let back: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&p).expect("read")).expect("json");
+        assert_eq!(back["version"], 2);
+        assert!(!p.with_extension("lock").exists(), "lock must be released");
     }
 
     #[test]

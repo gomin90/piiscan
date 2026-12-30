@@ -6,7 +6,6 @@ import Icon from './Icon.svelte';
 const kindIcon: Record<TabKind, string> = {
   columns: 'table',
   scan: 'search',
-  models: 'chip',
   settings: 'gear',
   result: 'chart',
 };
@@ -16,10 +15,11 @@ const kindIcon: Record<TabKind, string> = {
   {#each store.tabs as tab (tab.id)}
     <button
       class="tab {tab.id === store.activeTabId ? 'active' : ''}"
+      title={tab.title}
       onclick={() => store.selectTab(tab.id)}
     >
       <span class="tab-icon"><Icon name={kindIcon[tab.kind]} size={14} /></span>
-      <span>{tab.title}</span>
+      <span class="tab-title">{tab.title}</span>
       <span
         class="tab-close"
         role="button"

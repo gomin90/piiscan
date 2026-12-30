@@ -2,6 +2,7 @@
 import { store } from '../lib/store.svelte';
 import { t } from '../lib/i18n';
 import type { Settings } from '../lib/types';
+import UpdateCheck from './UpdateCheck.svelte';
 
 let draft = $state<Settings | null>(null);
 
@@ -70,6 +71,11 @@ function num(v: string): number {
       </label>
     </div>
 
+    <div class="section-title">{t(store.lang, 'update_settings')}</div>
+    <div class="card" style="max-width:640px">
+      <UpdateCheck />
+    </div>
+
     <div class="row mt">
       <button class="btn btn-primary" disabled={!dirty} onclick={() => void onSave()}>
         {t(store.lang, 'save')}
@@ -79,23 +85,5 @@ function num(v: string): number {
       </button>
     </div>
 
-    <div class="section-title">{t(store.lang, 'ai_status')}</div>
-    <div class="card" style="max-width:640px">
-      <p class="dim" style="margin:0 0 10px">{t(store.lang, 'ai_status_hint')}</p>
-      {#if store.aiStatus}
-        <div class="row" style="flex-wrap:wrap;gap:8px">
-          <span class="mono dim">judge: {store.aiStatus.judge_backend}{store.aiStatus.judge_model ? ` / ${store.aiStatus.judge_model}` : ''}</span>
-          <span class="mono dim">ner: {store.aiStatus.ner_backend}{store.aiStatus.ner_model ? ` / ${store.aiStatus.ner_model}` : ''}</span>
-        </div>
-        {#each store.aiStatus.notes as note}
-          <div class="dim mt">• {note}</div>
-        {/each}
-      {:else}
-        <div class="dim">…</div>
-      {/if}
-      <button class="btn btn-sm mt" onclick={() => void store.refreshAiStatus()}>
-        {t(store.lang, 'refresh')}
-      </button>
-    </div>
   {/if}
 </div>

@@ -59,7 +59,7 @@ pub fn valid_ymd(y: i32, m: u32, d: u32) -> bool {
     NaiveDate::from_ymd_opt(y, m, d).is_some()
 }
 
-/// Card network prefix → confidence hint (0.0 when unknown network).
+/// Card network prefix → confidence hint (0.7 when unknown network).
 pub fn card_prefix_confidence(digits: &str) -> f64 {
     let d = digits.to_ascii_lowercase();
     if d.starts_with('4') {
@@ -67,8 +67,14 @@ pub fn card_prefix_confidence(digits: &str) -> f64 {
     }
     if d.len() >= 2 {
         let p2: u32 = d[..2].parse().unwrap_or(0);
-        if (51..=55).contains(&p2) || (2221..=2720).contains(&p2) {
-            return 0.97; // Mastercard / Mastercard 2-series
+        if (51..=55).contains(&p2) {
+            return 0.97; // Mastercard
+        }
+    }
+    if d.len() >= 4 {
+        let p4: u32 = d[..4].parse().unwrap_or(0);
+        if (2221..=2720).contains(&p4) {
+            return 0.97; // Mastercard 2-series
         }
     }
     if d.starts_with("34") || d.starts_with("37") {
@@ -197,6 +203,15 @@ mod tests {
         assert!(!ssn_plausible("666456789"));
         assert!(!ssn_plausible("945678999")); // area >= 900 invalid since 2011
         assert!(!ssn_plausible("123006789")); // group 00
+    }
+
+    #[test]
+    fn card_prefixes() {
+        assert_eq!(card_prefix_confidence("4111111111111111"), 0.97);
+        assert_eq!(card_prefix_confidence("5111111111111111"), 0.97);
+        assert_eq!(card_prefix_confidence("2221000000000000"), 0.97);
+        assert_eq!(card_prefix_confidence("2720000000000000"), 0.97);
+        assert_eq!(card_prefix_confidence("2721000000000000"), 0.7);
     }
 
     #[test]

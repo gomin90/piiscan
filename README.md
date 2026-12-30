@@ -34,10 +34,12 @@
 
 ### 프라이버시 원칙
 
-1. 원본 값은 프로세스 밖으로 나가지 않는다 — 결과에는 셀별 마스킹 프리뷰(`mask_value`)와 솔트 fingerprint만 남는다. row key는 원값 대신 fingerprint로 저장/전송되고, DB 코멘트는 redaction + 길이 제한 후 표시된다.
+1. 일반 결과·HTML 보고서·마스킹 CSV에는 셀별 마스킹 프리뷰(`mask_value`)와 솔트 fingerprint만 남는다. row key는 원값 대신 fingerprint로 저장/전송되고, DB 코멘트는 redaction + 길이 제한 후 표시된다. **원본 PII·PK CSV는 사용자가 명시적으로 저장할 때만** 생성되며, 저장 대화상자에서 선택한 경로에 0600 권한으로 작성된다. 기존 파일은 덮어쓰지 않는다.
 2. 2차 검토는 원본 셀 값을 전달하지 않고 컬럼 메타데이터만 사용한다.
 3. 현재 버전은 모델 추론을 제공하지 않는다. 모델 파일은 다운로드·검증만 하며, 추론 런타임은 향후 기능이다(`PIISCAN_HOME` 포터블 모드 지원).
 4. 커넥션 비밀번호는 로컬에 저장하고 화면에는 마스킹해 표시한다. 현재 기본 설정은 OS keychain을 사용하지 않으므로 `connections.json`에 평문으로 저장될 수 있다.
+5. 결과 화면의 HTML 보고서와 CSV 내보내기도 원본 PII/PK가 아닌 마스킹된 값, PK 컬럼명, row fingerprint와 판정 근거만 포함한다. 파일은 사용자가 저장 대화상자에서 선택한 경로에 저장된다.
+
 
 *Two scan modes (full streaming scan vs. metadata-only), an authoritative offline rule engine plus an optional deterministic metadata second pass, and privacy-safe results (masked values + fingerprints only). Model inference is not included in this version.*
 
@@ -110,6 +112,11 @@ cargo build -p piiscan-app  # GUI 빌드
 
 *Requires Rust stable and Node 20+. Build the CLI with `cargo build`; build the GUI frontend in `ui/` then run `cargo tauri dev` or `cargo build -p piiscan-app`.*
 
+### 버전 확인과 아이콘
+
+- 설정 화면의 **업데이트 확인**은 공식 GitHub Release 메타데이터만 조회하며, 자동 다운로드·설치는 하지 않습니다. 새 버전이 있으면 공식 릴리즈 페이지 링크를 제공합니다.
+- 마스코트 아이콘은 `python3 scripts/generate_icon.py`로 재현할 수 있습니다(Pillow 필요).
+
 ### 릴리스
 
 - `v*` 태그 푸시 → GitHub Actions(`release.yml`)가 macOS/Ubuntu/Windows에서 Tauri
@@ -169,7 +176,6 @@ ui/         Svelte 5 + TypeScript + Vite 프론트엔드
 
 - llama.cpp(GGUF 판정 LLM) / ONNX Runtime(NER) 추론 런타임 통합 — feature `ai-llama` / `ai-onnx`
 - 커스텀 규칙 UI
-- 결과 리포트 export
 
 *Current: DB connect/schema browsing, rule engine, streaming reader, model catalog + HF download/verification, VS Code–style GUI shell, scan orchestration, and metadata second-pass review. Future: GGUF/ONNX inference runtimes, custom-rule UI, and report export.*
 

@@ -159,7 +159,10 @@ impl ConnectionConfig {
                 }
                 // S3: piiscan only ever SCANs existing SQLite files — open
                 // read-only so a scan can never create or mutate the database.
-                Ok(format!("sqlite://{}?mode=ro", p))
+                // Use the `sqlite:` form rather than `sqlite://`: the latter
+                // interprets a Windows drive letter as an authority/port and
+                // can fail URL parsing with `InvalidPort`.
+                Ok(sqlite_connection_url(p))
             }
             kind => {
                 let host = self
@@ -262,6 +265,13 @@ pub(crate) fn url_encode(s: &str) -> String {
         }
     }
     out
+}
+
+/// Build a SQLite URL without treating a Windows drive letter as a host/port.
+/// SQLx percent-decodes the database portion after removing `sqlite:`, so the
+/// original path (including `?`, `#`, spaces, and backslashes) is restored.
+fn sqlite_connection_url(path: &str) -> String {
+    format!("sqlite:{}?mode=ro", url_encode(path))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -706,6 +716,62 @@ mod tests {
             !missing.exists(),
             "read-only connect must not create the file"
         );
+    }
+
+    #[test]
+    fn sqlite_url_handles_windows_drive_unc_and_special_characters() {
+        for path in [
+            r"C:\Users\Test User\db#1%.sqlite",
+            r"\\server\share\db #1%.sqlite",
+        ] {
+            let url = sqlite_connection_url(path);
+            let any = url
+                .parse::<AnyConnectOptions>()
+                .expect("Windows SQLite URL must parse");
+            let sqlite = sqlx::sqlite::SqliteConnectOptions::try_from(&any)
+                .expect("SQLx must convert the SQLite URL");
+            assert_eq!(sqlite.get_filename().to_string_lossy(), path);
+            assert!(url.ends_with("?mode=ro"));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn sqlite_windows_absolute_path_to_url() {
+        let path = r"C:\Users\Test User\db#1%.sqlite";
+        let mut cfg = ConnectionConfig::new("windows", DbKind::Sqlite);
+        cfg.sqlite_path = Some(path.into());
+        let url = cfg
+            .to_url()
+            .expect("Windows absolute path must be accepted");
+        assert!(url.ends_with("?mode=ro"));
+        let any = url.parse::<AnyConnectOptions>().expect("URL must parse");
+        let sqlite = sqlx::sqlite::SqliteConnectOptions::try_from(&any)
+            .expect("SQLx must convert the SQLite URL");
+        assert_eq!(sqlite.get_filename().to_string_lossy(), path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_ro_connect_preserves_special_characters_in_filename() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("ro #?%한글.db");
+        let writable = sqlx::sqlite::SqlitePool::connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&db)
+                .create_if_missing(true),
+        )
+        .await
+        .expect("writable fixture pool");
+        sqlx::query("CREATE TABLE t (x TEXT)")
+            .execute(&writable)
+            .await
+            .expect("create");
+        writable.close().await;
+
+        let mut cfg = ConnectionConfig::new("special", DbKind::Sqlite);
+        cfg.sqlite_path = Some(db.to_str().expect("utf8").to_string());
+        let result = test_connection(&cfg).await;
+        assert!(result.ok, "read-only connect failed: {:?}", result.error);
     }
 
     #[test]

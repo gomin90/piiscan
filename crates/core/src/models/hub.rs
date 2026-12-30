@@ -159,6 +159,10 @@ impl HubClient {
         if let Some(parent) = part.parent() {
             crate::config::create_dir_private(parent)?;
         }
+        // TempPath::persist uses MoveFileExW with replacement on Windows and
+        // rename on Unix, so an existing model file can be replaced safely.
+        let part_path = tempfile::TempPath::try_from_path(part.clone())
+            .context("failed to prepare model download temporary path")?;
         let result: Result<(u64, String)> = async {
             let mut file = tokio::fs::OpenOptions::new()
                 .write(true)
@@ -183,7 +187,10 @@ impl HubClient {
             file.flush().await?;
             drop(file);
             let sha = hex::encode(hasher.finalize());
-            tokio::fs::rename(&part, dest).await?;
+            part_path
+                .persist(dest)
+                .map_err(|e| e.error)
+                .context("failed to replace downloaded model file")?;
             Ok((downloaded, sha))
         }
         .await;

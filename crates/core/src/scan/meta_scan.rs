@@ -2,7 +2,7 @@
 //! suggest which columns *may* contain PII, without reading any cell data.
 //! This is the safe first pass for large/production tables.
 use crate::db::metadata::{list_columns, TableInfo};
-use crate::rules::{hint_keywords, PiiType};
+use crate::rules::{hint_keywords, hint_text_matches, PiiType};
 
 use super::ScanContext;
 
@@ -23,11 +23,15 @@ pub async fn analyze_table(
             haystack.push_str(cm);
         }
         let lower = haystack.to_lowercase();
+        let column_lower = c.name.to_lowercase();
         for &pii in pii_candidates() {
-            if hint_keywords(pii).iter().any(|k| lower.contains(k)) {
+            if hint_keywords(pii)
+                .iter()
+                .any(|k| hint_text_matches(&lower, k))
+            {
                 let reason = if hint_keywords(pii)
                     .iter()
-                    .any(|k| c.name.to_lowercase().contains(k))
+                    .any(|k| hint_text_matches(&column_lower, k))
                 {
                     "column_name".to_string()
                 } else {
@@ -75,6 +79,19 @@ fn pii_candidates() -> &'static [PiiType] {
         PiiType::GeoLocation,
         PiiType::DeviceIdentifier,
         PiiType::TelecomIdentifier,
+        PiiType::IpAddress,
+        PiiType::MacAddress,
+        PiiType::Uuid,
         PiiType::SecretCredential,
+        PiiType::Biometric,
+        PiiType::MedicalData,
+        PiiType::CriminalHistory,
+        PiiType::GeneticInfo,
+        PiiType::SexualLife,
+        PiiType::Belief,
+        PiiType::LaborUnion,
+        PiiType::PostalCode,
+        PiiType::SerialNumber,
+        PiiType::CustomIdentifier,
     ]
 }

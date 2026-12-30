@@ -51,8 +51,11 @@ fn validate_key(key: &str) -> Result<()> {
     if key.is_empty() || key == "." || key == ".." {
         bail!("invalid model key: {key:?}");
     }
-    if key.chars().any(|c| c == '/' || c == '\\' || c.is_control()) {
-        bail!("invalid model key (separator/control character): {key:?}");
+    if key
+        .chars()
+        .any(|c| c == '/' || c == '\\' || c == ':' || c.is_control())
+    {
+        bail!("invalid model key (separator/drive prefix/control character): {key:?}");
     }
     Ok(())
 }
@@ -64,17 +67,22 @@ fn validate_repo_rel(rel: &str) -> Result<()> {
     if rel.is_empty() {
         bail!("empty repo-relative path");
     }
-    if rel.contains('\\') {
-        bail!("invalid repo-relative path (backslash): {rel:?}");
+    if rel.contains('\\') || rel.contains(':') {
+        bail!("invalid repo-relative path (backslash or drive prefix): {rel:?}");
     }
     let p = Path::new(rel);
     if p.is_absolute() {
         bail!("invalid repo-relative path (absolute): {rel:?}");
     }
-    if p.components()
-        .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        bail!("invalid repo-relative path (parent traversal): {rel:?}");
+    if p.components().any(|c| {
+        matches!(
+            c,
+            std::path::Component::ParentDir
+                | std::path::Component::RootDir
+                | std::path::Component::Prefix(_)
+        )
+    }) {
+        bail!("invalid repo-relative path (unsafe component): {rel:?}");
     }
     Ok(())
 }
@@ -302,6 +310,8 @@ mod tests {
         assert!(validate_repo_rel("../../.zshrc").is_err());
         assert!(validate_repo_rel("/etc/passwd").is_err());
         assert!(validate_repo_rel("a\\..\\b").is_err());
+        assert!(validate_repo_rel("C:/Users/test/db.bin").is_err());
+        assert!(validate_repo_rel("C:db.bin").is_err());
         assert!(validate_repo_rel("..").is_err());
         assert!(validate_repo_rel("").is_err());
     }
@@ -317,6 +327,7 @@ mod tests {
         assert!(validate_key("owner__model").is_ok());
         assert!(validate_key("a/b").is_err());
         assert!(validate_key("a\\b").is_err());
+        assert!(validate_key("C:foo").is_err());
         assert!(validate_key(".").is_err());
         assert!(validate_key("..").is_err());
         assert!(validate_key("a\u{7}b").is_err());

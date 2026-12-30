@@ -10,12 +10,17 @@ pub mod custom;
 pub mod device;
 pub mod finance;
 pub mod geo;
+pub mod identifiers;
 pub mod identity;
 pub mod national_ids;
 pub mod secret;
+pub mod sensitive;
 pub mod types;
 
-pub use types::{hint_keywords, Category, CellContext, Finding, PiiType, VerdictSource};
+pub use types::{
+    hint_keywords, hint_text_matches, Category, CellContext, Finding, PiiType, Taxonomy,
+    VerdictSource,
+};
 
 /// Findings at or above this confidence count as **confirmed** PII.
 pub const CONFIRM_THRESHOLD: f64 = 0.9;
@@ -24,6 +29,13 @@ pub const CONFIRM_THRESHOLD: f64 = 0.9;
 pub const REVIEW_THRESHOLD: f64 = 0.5;
 /// Findings below this are dropped as noise.
 pub const MIN_CONFIDENCE: f64 = 0.35;
+
+fn spans_overlap(a: &Finding, b: &Finding) -> bool {
+    match (a.span, b.span) {
+        (Some((a_start, a_end)), Some((b_start, b_end))) => a_start < b_end && b_start < a_end,
+        _ => false,
+    }
+}
 
 /// One detection unit. Implementations must be thread-safe and side-effect
 /// free; `detect` may return multiple findings (embedded matches).
@@ -47,12 +59,14 @@ impl RuleEngine {
     pub fn with_paths(paths: &crate::config::AppPaths) -> Self {
         let mut detectors: Vec<Box<dyn Detector>> = Vec::new();
         detectors.extend(national_ids::detectors());
+        detectors.extend(identifiers::detectors());
         detectors.extend(finance::detectors());
         detectors.extend(contact::detectors());
         detectors.extend(identity::detectors());
         detectors.extend(geo::detectors());
         detectors.extend(device::detectors());
         detectors.extend(secret::detectors());
+        detectors.extend(sensitive::detectors());
 
         let mut custom = Vec::new();
         for rule in custom::load_custom_rules(&paths.custom_rules_file()) {
@@ -100,6 +114,43 @@ impl RuleEngine {
                 f.confidence *= types::column_type_boost(ctx, f.pii_type);
             }
         }
+        // Resolve context-specific and weak shape duplicates. An explicit
+        // insurance column disambiguates a 13-digit RRN-shaped value; weak
+        // bank-account and generic entropy findings yield to stronger specific
+        // findings while explicit account hints are preserved.
+        let all_findings = findings.clone();
+        let insurance_hint = ctx.column_matches(hint_keywords(PiiType::InsuranceNo));
+        findings.retain(|finding| {
+            let insurance_overlap = all_findings.iter().any(|other| {
+                other.pii_type == PiiType::InsuranceNo && spans_overlap(finding, other)
+            });
+            if insurance_hint
+                && insurance_overlap
+                && matches!(finding.pii_type, PiiType::Srn | PiiType::CreditCardNumber)
+            {
+                return false;
+            }
+            // Eight 2-digit colon groups can be either EUI-64 or IPv6. MAC is
+            // the more specific interpretation when both rules match.
+            if finding.pii_type == PiiType::IpAddress
+                && all_findings.iter().any(|other| {
+                    other.pii_type == PiiType::MacAddress && spans_overlap(finding, other)
+                })
+            {
+                return false;
+            }
+            let weak_shape = finding.pii_type == PiiType::BankAccountNumber
+                || (finding.pii_type == PiiType::SecretCredential
+                    && finding.detail == "high_entropy_token");
+            if !weak_shape || finding.confidence >= REVIEW_THRESHOLD {
+                return true;
+            }
+            !all_findings.iter().any(|other| {
+                other.pii_type != finding.pii_type
+                    && other.confidence > finding.confidence
+                    && spans_overlap(finding, other)
+            })
+        });
         // Dedupe per type keeping the strongest finding.
         let mut best: std::collections::HashMap<PiiType, Finding> =
             std::collections::HashMap::new();
@@ -159,5 +210,69 @@ mod tests {
         let f = e.scan_cell("a@b.co", &ctx);
         assert!(!f.is_empty());
         assert!(f[0].confidence >= CONFIRM_THRESHOLD);
+    }
+
+    #[test]
+    fn bank_shape_does_not_duplicate_phone() {
+        let engine = RuleEngine::new();
+        let findings = engine.scan_cell("010-1234-5678", &CellContext::new("t", "phone"));
+        assert!(findings.iter().any(|f| f.pii_type == PiiType::PhoneNumber));
+        assert!(!findings
+            .iter()
+            .any(|f| f.pii_type == PiiType::BankAccountNumber));
+    }
+
+    #[test]
+    fn explicit_bank_account_hint_is_kept() {
+        let engine = RuleEngine::new();
+        let findings = engine.scan_cell("100200300400", &CellContext::new("t", "bank_account"));
+        assert!(findings
+            .iter()
+            .any(|f| f.pii_type == PiiType::BankAccountNumber));
+    }
+
+    #[test]
+    fn technical_identifier_regressions() {
+        let engine = RuleEngine::new();
+        let ip = engine.scan_cell("192.168.0.23", &CellContext::new("t", "client_ip"));
+        assert!(ip.iter().any(|f| f.pii_type == PiiType::IpAddress));
+        assert!(!ip.iter().any(|f| f.pii_type == PiiType::DateOfBirth));
+
+        let uuid_value = "123e4567-e89b-12d3-a456-426614174000";
+        let uuid = engine.scan_cell(uuid_value, &CellContext::default());
+        assert!(uuid.iter().any(|f| f.pii_type == PiiType::Uuid));
+        assert!(!uuid.iter().any(|f| f.pii_type == PiiType::SecretCredential));
+
+        let mac = engine.scan_cell("01:23:45:67:89:ab:cd:ef", &CellContext::default());
+        assert!(mac.iter().any(|f| f.pii_type == PiiType::MacAddress));
+        assert!(!mac.iter().any(|f| f.pii_type == PiiType::IpAddress));
+    }
+
+    #[test]
+    fn insurance_shape_wins_over_weak_account_shape() {
+        let engine = RuleEngine::new();
+        let findings = engine.scan_cell("12-345678-9012", &CellContext::default());
+        assert!(findings.iter().any(|f| f.pii_type == PiiType::InsuranceNo));
+        assert!(!findings
+            .iter()
+            .any(|f| f.pii_type == PiiType::BankAccountNumber));
+    }
+
+    #[test]
+    fn insurance_hint_resolves_rrn_and_card_collisions() {
+        let engine = RuleEngine::new();
+        let ctx = CellContext::new("t", "insurance_no");
+        let rrn = engine.scan_cell("800101-1234560", &ctx);
+        assert!(rrn.iter().any(|f| f.pii_type == PiiType::InsuranceNo));
+        assert!(!rrn.iter().any(|f| f.pii_type == PiiType::Srn));
+
+        // 2221000000000 is Luhn-valid and has a Mastercard 2-series prefix.
+        let card_shape = engine.scan_cell("2221000000000", &ctx);
+        assert!(card_shape
+            .iter()
+            .any(|f| f.pii_type == PiiType::InsuranceNo));
+        assert!(!card_shape
+            .iter()
+            .any(|f| f.pii_type == PiiType::CreditCardNumber));
     }
 }

@@ -54,6 +54,26 @@ impl super::Detector for GeoDetector {
             }
         }
 
+        // A lone decimal is not enough evidence of a coordinate: timestamps
+        // contain fractional seconds that also fall in the latitude range.
+        // Require explicit coordinate metadata or a labelled value.
+        let lower = value.to_lowercase();
+        let value_hint = [
+            "위도",
+            "경도",
+            "좌표",
+            "latitude",
+            "longitude",
+            "lat:",
+            "lon:",
+            "gps",
+        ]
+        .iter()
+        .any(|keyword| lower.contains(keyword));
+        if !hinted && !value_hint {
+            return out;
+        }
+
         // Single high-precision value in a lat/lon range.
         static SINGLE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
         let single = SINGLE.get_or_init(|| regex::Regex::new(r"-?\d{1,3}\.\d{4,}").unwrap());
@@ -95,5 +115,22 @@ mod tests {
         assert!(!f2.is_empty());
         // Plain integers are not coords.
         assert!(d.detect("37", &CellContext::new("t", "위도")).is_empty());
+    }
+
+    #[test]
+    fn timestamp_fraction_and_unhinted_decimal_are_not_coordinates() {
+        let d = GeoDetector;
+        assert!(d
+            .detect(
+                "2025-09-22 19:56:31.603727",
+                &CellContext::new("t", "created_at")
+            )
+            .is_empty());
+        assert!(d
+            .detect("37.5665", &CellContext::new("t", "notes"))
+            .is_empty());
+        assert!(!d
+            .detect("위도 37.5665", &CellContext::new("t", "notes"))
+            .is_empty());
     }
 }

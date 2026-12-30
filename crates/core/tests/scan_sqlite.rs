@@ -128,6 +128,14 @@ async fn sqlite_end_to_end_full_and_meta_scan() {
         types.contains(&PiiType::EmailAddress),
         "Email missing: {types:?}"
     );
+    assert_eq!(t.row_analysis.len(), 2, "one summary per finding row");
+    assert!(
+        t.row_analysis
+            .iter()
+            .all(|row| row.has_direct_identifier && !row.has_sensitive_data),
+        "RRN rows should be direct identifiers without sensitive review: {:?}",
+        t.row_analysis
+    );
     // Raw values never appear in findings (only type/confidence/detail).
     let raw_rrn = rrn("800101123456");
     for f in &t.findings {
@@ -156,6 +164,21 @@ async fn sqlite_end_to_end_full_and_meta_scan() {
     // Equal key values group under equal fingerprints (deterministic salt).
     let keys: Vec<&str> = t.findings.iter().map(|f| f.row_key.as_str()).collect();
     assert!(keys.iter().all(|k| k.len() == 12), "keys: {keys:?}");
+    assert!(t.findings.iter().all(|f| f.pk_columns == ["id"]));
+    assert!(t.findings.iter().all(|f| {
+        f.pk_previews.len() == 1
+            && f.pk_previews[0].contains('*')
+            && f.pk_previews[0] != "0"
+            && f.pk_previews[0] != "1"
+    }));
+    let html = piiscan_core::report::render_html(&result);
+    let csv = piiscan_core::report::render_csv(&result);
+    assert!(html.contains("main.users"));
+    assert!(csv.contains("main,users"));
+    assert!(!html.contains(&raw_rrn));
+    assert!(!csv.contains(&raw_rrn));
+    assert!(!html.contains("gomin@example.com"));
+    assert!(!csv.contains("gomin@example.com"));
 
     // ---- Optional metadata second pass must annotate, not replace, findings ----
     let mut ai_ctx = test_ctx(pool.clone(), &paths, ScanMode::Full);
@@ -313,5 +336,131 @@ async fn sqlite_full_scan_with_datetime_columns_and_batches() {
         7,
         "one email finding per row: {:?}",
         t.findings.iter().map(|f| f.row_no).collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn sqlite_sensitive_metadata_and_row_flags() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::env::set_var("PIISCAN_HOME", dir.path());
+    let db_path = dir.path().join("sensitive.db");
+    let mut cfg = ConnectionConfig::new("sensitive", DbKind::Sqlite);
+    cfg.sqlite_path = Some(db_path.to_str().expect("utf8 path").to_string());
+    std::fs::write(&db_path, b"").expect("pre-create db file");
+    let fixture = sqlx::sqlite::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&db_path)
+            .create_if_missing(true),
+    )
+    .await
+    .expect("writable fixture pool");
+    sqlx::query(
+        "CREATE TABLE sensitive_records (id INTEGER PRIMARY KEY, diagnosis TEXT, notes TEXT)",
+    )
+    .execute(&fixture)
+    .await
+    .expect("create table");
+    sqlx::query("INSERT INTO sensitive_records (id, diagnosis, notes) VALUES (?1, ?2, ?3)")
+        .bind(1i64)
+        .bind("당뇨")
+        .bind("clean note")
+        .execute(&fixture)
+        .await
+        .expect("insert");
+    fixture.close().await;
+
+    let pool = PoolCache::new()
+        .pool(&cfg)
+        .await
+        .expect("read-only scan pool");
+    let paths = AppPaths {
+        data_dir: dir.path().join("data"),
+    };
+    paths.ensure_dirs().expect("dirs");
+
+    let result = run_scan_once(test_ctx(pool.clone(), &paths, ScanMode::Full)).await;
+    let table = result
+        .tables
+        .iter()
+        .find(|t| t.table == "sensitive_records")
+        .expect("sensitive table result");
+    assert!(table
+        .findings
+        .iter()
+        .any(|f| f.finding.pii_type == PiiType::MedicalData));
+    assert!(table.sensitive_review_required);
+    let row = table.row_analysis.first().expect("row summary");
+    assert!(row.has_sensitive_data && row.needs_review);
+    assert!(!table
+        .findings
+        .iter()
+        .any(|f| f.masked_preview.contains("당뇨")));
+
+    let meta = run_scan_once(test_ctx(pool, &paths, ScanMode::MetaOnly)).await;
+    let meta_table = meta
+        .tables
+        .iter()
+        .find(|t| t.table == "sensitive_records")
+        .expect("sensitive metadata result");
+    assert!(meta_table
+        .meta_risks
+        .iter()
+        .any(|risk| risk.pii_type == PiiType::MedicalData));
+    assert!(meta_table.sensitive_review_required);
+    assert_eq!(meta_table.rows_scanned, 0);
+}
+
+#[tokio::test]
+async fn sqlite_full_scan_skips_binary_columns() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::env::set_var("PIISCAN_HOME", dir.path());
+    let db_path = dir.path().join("binary.db");
+    let mut cfg = ConnectionConfig::new("binary", DbKind::Sqlite);
+    cfg.sqlite_path = Some(db_path.to_str().expect("utf8 path").to_string());
+    std::fs::write(&db_path, b"").expect("pre-create db file");
+    let fixture = sqlx::sqlite::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&db_path)
+            .create_if_missing(true),
+    )
+    .await
+    .expect("writable fixture pool");
+    sqlx::query("CREATE TABLE documents (id INTEGER PRIMARY KEY, email TEXT, file_data BLOB)")
+        .execute(&fixture)
+        .await
+        .expect("create table");
+    sqlx::query("INSERT INTO documents (id, email, file_data) VALUES (?1, ?2, ?3)")
+        .bind(1i64)
+        .bind("user@example.com")
+        .bind(b"010-1234-5678".to_vec())
+        .execute(&fixture)
+        .await
+        .expect("insert");
+    fixture.close().await;
+
+    let pool = PoolCache::new()
+        .pool(&cfg)
+        .await
+        .expect("read-only scan pool");
+    let paths = AppPaths {
+        data_dir: dir.path().join("data"),
+    };
+    paths.ensure_dirs().expect("dirs");
+    let result = run_scan_once(test_ctx(pool, &paths, ScanMode::Full)).await;
+    let table = result
+        .tables
+        .iter()
+        .find(|t| t.table == "documents")
+        .expect("documents table result");
+    assert!(table.error.is_none(), "table error: {:?}", table.error);
+    assert_eq!(table.rows_scanned, 1);
+    assert!(table
+        .findings
+        .iter()
+        .any(|f| f.finding.pii_type == PiiType::EmailAddress));
+    assert!(
+        table.findings.iter().all(|f| f.column != "file_data"),
+        "binary values must not be scanned as text: {:?}",
+        table.findings
     );
 }
