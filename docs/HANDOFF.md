@@ -165,7 +165,8 @@
 - 문제: 설치된 Korean NER Electra ONNX가 AI 판정에 쓰이는 것처럼 보였지만 실제 추론 코드/런타임은 없고, 현재 AI 2차 판정은 `ai/heuristic.rs`의 메타데이터 휴리스틱이다.
 - 백엔드: `maybe_ai_review`의 `list_columns` 오류를 `unwrap_or_default()`으로 숨기지 않고 전파; 다운로드 실패 시 `.part` 정리; 기존 테스트-only dedupe helper를 cfg(test)로 분리.
 - UI/UX: 설정의 미사용 AI 입력/모델 자유 입력 제거, 스캔의 미사용 `include_clean` 체크박스 제거, 모델 지정 버튼/`사용 중` 배지 제거, AI/모델 문구를 메타데이터 검토와 추론 미지원으로 정합화. 설정 초기화 시 AI 상태도 함께 로드.
-- 문서/버전: README의 모델 추론·개인정보 주장을 실제 동작에 맞추고, v0.8.2 버전 3곳 + package-lock + CHANGELOG 갱신. 태그/푸시는 미수행.
+- 문서/버전: README의 모델 추론·개인정보 주장을 실제 동작에 맞추고, v0.8.2 버전 3곳 + package-lock + CHANGELOG 갱신. 태그/Release는 미수행.
+- 릴리스 후보 push: `f66c59a`를 `origin/main`에 push, GitHub Actions CI `52688890006`에서 Rust/UI 모두 success 확인.
 - 검증: `cargo test --workspace` (55+1+2 통과, live HF 1개 ignored), SQLite e2e에 AI review 적용 회귀 추가, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `svelte-check` 0 errors/0 warnings, `npm run build` + no-mock 가드 통과.
 - 추가 정합성: 모델 카탈로그 purpose/notes도 "현재 추론 미지원·다운로드/검증만"으로 수정, ConnectionView에 평문 JSON 저장 경고 추가, Tauri longDescription/README의 AI 추론 표현 정정.
 - 실 CLI 검증: 임시 SQLite DB `scan --ai --json`에서 `ai_review_applied=true`, `confirmed/rule` 배지 데이터 확인, 원본 이메일/RRN이 결과 JSON에 없음. v0.8.2 앱 재기동 확인.
