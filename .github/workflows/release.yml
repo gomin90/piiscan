@@ -58,6 +58,7 @@ jobs:
       - name: Generate and upload SHA256SUMS
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           gh release download "${{ github.ref_name }}" --dir assets
           (cd assets && sha256sum * > ../SHA256SUMS.txt)
