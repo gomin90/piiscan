@@ -171,3 +171,8 @@
 - 추가 정합성: 모델 카탈로그 purpose/notes도 "현재 추론 미지원·다운로드/검증만"으로 수정, ConnectionView에 평문 JSON 저장 경고 추가, Tauri longDescription/README의 AI 추론 표현 정정.
 - 실 CLI 검증: 임시 SQLite DB `scan --ai --json`에서 `ai_review_applied=true`, `confirmed/rule` 배지 데이터 확인, 원본 이메일/RRN이 결과 JSON에 없음. v0.8.2 앱 재기동 확인.
 - 남은 릴리스 리스크: 현재 기본 auth는 평문 JSON(이전 사용자 요청으로 keychain 비활성), PG/MySQL 실서버 QA, 서명/공증, ONNX/GGUF M2/M3는 별도. 규칙 오탐(예: resident_no → bank_account_number shape)은 M1 정밀도 작업으로 유지.
+
+## v1.0 최종 구상 확정 (2026-12-30)
+- `docs/V1.0-FINAL-PLAN.md`에 제품 범위, AI/보안/QA 완료 조건, 실행 순서를 정리.
+- 현재 ONNX/GGUF 추론 미구현과 외부 QA/서명 차단 항목을 명시해 v1.0 완료와 구분.
+- 이번 구상 작업은 문서 중심으로 진행했으며 태그·GitHub Release는 생성하지 않음.
