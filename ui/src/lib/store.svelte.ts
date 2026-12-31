@@ -9,6 +9,7 @@ import type {
   ScanOptions,
   ScanProgress,
   ScanResult,
+  PersistentResultRef,
   Settings,
 } from './types';
 
@@ -22,7 +23,7 @@ export interface Tab {
   title: string;
   // kind-specific payload:
   // columns: { connId: string; schema: string; table: string }
-  // result: ScanResult | null
+  // result: ScanResult | PersistentResultRef | null
   payload?: unknown;
 }
 
@@ -83,6 +84,7 @@ class Store {
   runId = $state<string | null>(null);
   progress = $state<ScanProgress | null>(null);
   scanResults = $state<ScanResult[]>([]);
+  persistentRuns = $state<PersistentResultRef[]>([]);
 
   // --- Model download progress, keyed by file name ---
   downloads = $state<Record<string, DownloadProgress>>({});
@@ -161,12 +163,24 @@ class Store {
     if (view === 'scan') this.openTab({ id: 'tab-scan', kind: 'scan', title: this.tr('scan') });
     else if (view === 'settings') this.openTab({ id: 'tab-settings', kind: 'settings', title: this.tr('settings') });
     else if (view === 'results') {
+      const resultTabs = this.tabs.filter((tab) => tab.kind === 'result');
+      const latestTab = resultTabs[resultTabs.length - 1];
+      if (latestTab) {
+        this.openTab({
+          id: latestTab.id,
+          kind: 'result',
+          title: latestTab.title,
+          payload: latestTab.payload,
+        });
+        return;
+      }
+      const persistent = this.persistentRuns[this.persistentRuns.length - 1];
       const latest = this.scanResults[this.scanResults.length - 1];
       this.openTab({
         id: 'tab-results',
         kind: 'result',
         title: this.tr('results'),
-        payload: latest ?? null,
+        payload: persistent ?? latest ?? null,
       });
     }
   }
@@ -303,7 +317,7 @@ class Store {
         options.tables.length === 0
           ? this.tr('all_tables')
           : `${options.tables.length} ${t(this.lang, 'tables')}`;
-      this.info(`scan_start → ${runId} (${scope})`);
+      this.info(`scan_start_persistent → ${runId} (${scope})`);
       this.beginPolling(runId);
     } catch (e) {
       this.error(e, 'scan_start');
@@ -343,10 +357,35 @@ class Store {
     const label = p.status === 'done' ? '✓' : p.status === 'cancelled' ? '⊘' : '✗';
     this.info(`scan ${p.status} ${label} (${p.rows_scanned} rows, ${p.findings_total} findings)`);
     try {
-      const result = await api.scanResult(p.run_id);
-      if (result) {
+      let persistentError: unknown = null;
+      const stored = await api.scanRunSummary(p.run_id).catch((e) => {
+        persistentError = e;
+        return null;
+      });
+      if (stored) {
+        const ref: PersistentResultRef = { runId: p.run_id };
+        this.persistentRuns = [
+          ...this.persistentRuns.filter((run) => run.runId !== p.run_id),
+          ref,
+        ];
+        const conn = stored.summary.connection_label || this.activeConnection?.name || '';
+        const time = new Date().toLocaleTimeString(this.lang === 'ko' ? 'ko-KR' : 'en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        this.openTab({
+          id: `tab-result-${p.run_id}`,
+          kind: 'result',
+          title: `${this.tr('results')} · ${conn} ${time}`.trim(),
+          payload: ref,
+        });
+      } else {
+        // Compatibility fallback for older IPC clients and the browser mock.
+        const result = await api.scanResult(p.run_id);
+        if (!result) {
+          throw persistentError ?? new Error(`no result available for ${p.run_id}`);
+        }
         this.scanResults = [...this.scanResults, result];
-        // identifiable title: connection + local time (UX review: run-1797 truncation)
         const conn = result.summary.connection_label || this.activeConnection?.name || '';
         const time = new Date().toLocaleTimeString(this.lang === 'ko' ? 'ko-KR' : 'en-US', {
           hour: '2-digit',

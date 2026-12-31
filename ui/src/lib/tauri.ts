@@ -16,6 +16,17 @@ import type {
   TableInfo,
   TestResult,
   ColumnInfo,
+  Page,
+  ResultSort,
+  PlanReport,
+  StoredScanRun,
+  TableSummaryRecord,
+  ColumnSummaryRecord,
+  FindingSampleRecord,
+  ScanErrorRecord,
+  TableProgressRecord,
+  ExportFormat,
+  ExportJobStatus,
 } from './types';
 
 export function cmd<T>(name: string, args?: Record<string, unknown>): Promise<T> {
@@ -59,17 +70,86 @@ export const api = {
 
   // Scan
   scanStart: (connId: string, options: ScanOptions) =>
-    cmd<string>('scan_start', { connId, options }),
+    cmd<string>('scan_start_persistent', { connId, options }),
   scanProgress: (runId: string) => cmd<ScanProgress>('scan_progress', { runId }),
   scanCancel: (runId: string) => cmd<void>('scan_cancel', { runId }),
   scanResult: (runId: string) => cmd<ScanResult | null>('scan_result', { runId }),
-  chooseExportPath: (format: 'html' | 'csv' | 'csv_masked') =>
+  scanPlan: (connId: string, options: ScanOptions) =>
+    cmd<PlanReport>('scan_plan', { connId, options }),
+  scanRunSummary: (runId: string) =>
+    cmd<StoredScanRun>('scan_run_summary', { runId }),
+  scanTableSummaries: (
+    runId: string,
+    tableId?: string,
+    limit = 50,
+    offset = 0,
+    sort?: ResultSort,
+  ) =>
+    cmd<Page<TableSummaryRecord>>('scan_table_summaries_sorted', {
+      runId,
+      tableId: tableId ?? null,
+      limit,
+      offset,
+      sort: sort ?? null,
+    }),
+  scanColumnSummaries: (
+    runId: string,
+    tableId: string,
+    piiType?: string,
+    search?: string,
+    limit = 50,
+    offset = 0,
+    sort?: ResultSort,
+  ) =>
+    cmd<Page<ColumnSummaryRecord>>('scan_column_summaries_sorted', {
+      runId,
+      tableId,
+      piiType: piiType ?? null,
+      search: search ?? null,
+      limit,
+      offset,
+      sort: sort ?? null,
+    }),
+  scanFindingSamples: (
+    runId: string,
+    tableId?: string,
+    columnId?: string,
+    piiType?: string,
+    search?: string,
+    limit = 50,
+    offset = 0,
+    sort?: ResultSort,
+  ) =>
+    cmd<Page<FindingSampleRecord>>('scan_finding_samples_sorted', {
+      runId,
+      tableId: tableId ?? null,
+      columnId: columnId ?? null,
+      piiType: piiType ?? null,
+      search: search ?? null,
+      limit,
+      offset,
+      sort: sort ?? null,
+    }),
+  scanErrorPage: (runId: string, tableId?: string, limit = 50, offset = 0) =>
+    cmd<Page<ScanErrorRecord>>('scan_error_page', {
+      runId,
+      tableId: tableId ?? null,
+      limit,
+      offset,
+    }),
+  scanTableProgress: (runId: string, limit = 50, offset = 0) =>
+    cmd<Page<TableProgressRecord>>('scan_table_progress', { runId, limit, offset }),
+  chooseExportPath: (format: ExportFormat) =>
     cmd<string | null>('choose_export_path', { format }),
   exportReport: (
     runId: string,
-    format: 'html' | 'csv' | 'csv_masked',
+    format: ExportFormat,
     destination: string,
   ) => cmd<string>('export_report', { runId, format, destination }),
+  exportCancel: (runId: string) => cmd<void>('export_cancel', { runId }),
+  exportProgress: (runId: string) =>
+    cmd<ExportJobStatus>('export_progress', { runId }),
+  openHtmlReport: (runId: string) => cmd<string>('open_html_report', { runId }),
 } as const;
 
 export type ApiName = keyof typeof api;

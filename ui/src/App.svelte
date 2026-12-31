@@ -14,7 +14,8 @@ import Icon from './components/Icon.svelte';
 import ScanView from './components/ScanView.svelte';
 import SettingsView from './components/SettingsView.svelte';
 import ResultView from './components/ResultView.svelte';
-import type { ColumnInfo, ScanResult } from './lib/types';
+import PersistentResultView from './components/PersistentResultView.svelte';
+import type { ColumnInfo, PersistentResultRef, ScanResult } from './lib/types';
 
 interface ColumnsPayload {
   connId: string;
@@ -26,6 +27,13 @@ let columns = $state<ColumnInfo[]>([]);
 let columnsError = $state<string | null>(null);
 
 const activeTab = $derived(store.activeTab);
+const persistentRunId = $derived.by(() => {
+  const payload = activeTab?.payload;
+  if (payload && typeof payload === 'object' && 'runId' in payload) {
+    return (payload as PersistentResultRef).runId;
+  }
+  return null;
+});
 
 // load columns whenever a columns-tab becomes active
 $effect(() => {
@@ -137,7 +145,13 @@ function toggleColsTarget(): void {
         {:else if activeTab.kind === 'settings'}
           <div class="view-frame"><SettingsView /></div>
         {:else if activeTab.kind === 'result'}
-          <div class="view-frame"><ResultView result={(activeTab.payload as ScanResult | null) ?? null} /></div>
+          <div class="view-frame">
+            {#if persistentRunId}
+              <PersistentResultView runId={persistentRunId} />
+            {:else}
+              <ResultView result={(activeTab.payload as ScanResult | null) ?? null} />
+            {/if}
+          </div>
         {:else if activeTab.kind === 'columns'}
           <div class="view-frame columns-view">
             <div class="view-heading">

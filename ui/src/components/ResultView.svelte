@@ -4,13 +4,14 @@ import { t } from '../lib/i18n';
 import Badge from './Badge.svelte';
 import Icon from './Icon.svelte';
 import { api } from '../lib/tauri';
-import type { LocatedFinding, ScanResult, ScanStatus } from '../lib/types';
+import type { ExportFormat, LocatedFinding, ScanResult, ScanStatus } from '../lib/types';
 
 let { result }: { result: ScanResult | null | undefined } = $props();
 
 const s = $derived(result?.summary);
 let exportMessage = $state<string | null>(null);
 let exporting = $state(false);
+let opening = $state(false);
 
 const reasonLabels: Record<string, string> = {
   checksum_ok: '체크섬 검증 통과',
@@ -72,7 +73,7 @@ function pkLabel(finding: LocatedFinding): string {
   return columns.map((name, i) => `${name}=${previews[i] ?? '—'}`).join('; ');
 }
 
-async function exportReport(format: 'html' | 'csv' | 'csv_masked'): Promise<void> {
+async function exportReport(format: ExportFormat): Promise<void> {
   const runId = s?.run_id;
   if (!runId || exporting) return;
   exporting = true;
@@ -81,7 +82,14 @@ async function exportReport(format: 'html' | 'csv' | 'csv_masked'): Promise<void
     const destination = await api.chooseExportPath(format);
     if (!destination) return;
     const path = await api.exportReport(runId, format, destination);
-    const label = format === 'html' ? 'HTML' : format === 'csv_masked' ? '마스킹 CSV' : '원본 PII CSV';
+    const label =
+      format === 'html'
+        ? 'HTML'
+        : format === 'jsonl'
+          ? 'JSONL'
+          : format === 'csv_masked'
+            ? '마스킹 CSV'
+            : '원본 PII CSV';
     exportMessage = `${label} 저장: ${path}`;
     store.info(exportMessage);
   } catch (e) {
@@ -92,9 +100,40 @@ async function exportReport(format: 'html' | 'csv' | 'csv_masked'): Promise<void
   }
 }
 
+async function cancelExport(): Promise<void> {
+  const runId = s?.run_id;
+  if (!runId || !exporting) return;
+  try {
+    await api.exportCancel(runId);
+    exportMessage = '내보내기 취소 요청';
+    store.info(exportMessage);
+  } catch (e) {
+    exportMessage = `취소 실패: ${e instanceof Error ? e.message : String(e)}`;
+    store.error(e, 'export_cancel');
+  }
+}
+
+async function openHtmlReport(): Promise<void> {
+  const runId = s?.run_id;
+  if (!runId || opening) return;
+  opening = true;
+  exportMessage = null;
+  try {
+    const path = await api.openHtmlReport(runId);
+    exportMessage = `HTML 보고서 열기: ${path}`;
+    store.info(exportMessage);
+  } catch (e) {
+    exportMessage = `HTML 열기 실패: ${e instanceof Error ? e.message : String(e)}`;
+    store.error(e, 'open_html_report');
+  } finally {
+    opening = false;
+  }
+}
+
 function statusTone(status: ScanStatus | string): 'dim' | 'accent' | 'ok' | 'warn' | 'error' {
   switch (status) {
     case 'done': return 'ok';
+    case 'partial': return 'warn';
     case 'running': return 'accent';
     case 'failed': return 'error';
     case 'cancelled':
@@ -148,14 +187,23 @@ const firstOpen = $derived(
         <p class="result-connection">{s.connection_label}</p>
       </div>
       <div class="export-actions">
+        <button class="btn btn-sm btn-primary" disabled={opening || exporting || store.devMock} onclick={() => void openHtmlReport()}>
+          {t(store.lang, 'open_html')}
+        </button>
         <button class="btn btn-sm" disabled={exporting || store.devMock} onclick={() => void exportReport('html')}>
           {t(store.lang, 'export_html')}
         </button>
         <button class="btn btn-sm" disabled={exporting || store.devMock} onclick={() => void exportReport('csv_masked')}>
           {t(store.lang, 'export_csv_masked')}
         </button>
+        <button class="btn btn-sm" disabled={exporting || store.devMock} onclick={() => void exportReport('jsonl')}>
+          JSONL
+        </button>
         <button class="btn btn-sm btn-danger" disabled={exporting || store.devMock} onclick={() => void exportReport('csv')}>
           {t(store.lang, 'export_csv')}
+        </button>
+        <button class="btn btn-sm" disabled={!exporting || store.devMock} onclick={() => void cancelExport()}>
+          내보내기 취소
         </button>
       </div>
     </div>
@@ -174,7 +222,7 @@ const firstOpen = $derived(
       </div>
       <div class="summary-card">
         <div class="k">{t(store.lang, 'rows_scanned')}</div>
-        <div class="v mono">{s.rows_scanned}</div>
+        <div class="v mono">{s.stats?.rows_analyzed ?? s.rows_scanned}</div>
       </div>
       <div class="summary-card">
         <div class="k">{t(store.lang, 'hits')}</div>
@@ -196,14 +244,26 @@ const firstOpen = $derived(
     <div class="result-meta mono">
       {fmtDt(s.started_at)}{s.finished_at ? ` → ${fmtDt(s.finished_at)}` : ''}
     </div>
+    {#if s.stats}
+      <div class="dim">
+        {t(store.lang, 'rows_fetched')}: {s.stats.rows_fetched} ·
+        {t(store.lang, 'rows_sampled')}: {s.stats.rows_sampled} ·
+        {t(store.lang, 'rows_analyzed')}: {s.stats.rows_analyzed}
+      </div>
+    {/if}
+    {#if s.tables_failed && s.tables_failed > 0}
+      <div class="dim">{t(store.lang, 'tables_failed')}: {s.tables_failed}</div>
+    {/if}
 
     <div class="section-title">{t(store.lang, 'per_table')} ({result.tables.length})</div>
     {#each result.tables as tbl, i (tbl.schema + '.' + tbl.table)}
       <details class="accordion" open={i === firstOpen}>
         <summary>
           <strong class="mono">{tbl.schema}.{tbl.table}</strong>
-          <Badge text="{tbl.rows_scanned} {t(store.lang, 'rows')}" tone="dim" />
-          <Badge text="{tbl.findings.length} {t(store.lang, 'findings')}" tone={tbl.findings.length > 0 ? 'warn' : 'dim'} />
+          <Badge text="{tbl.stats?.rows_analyzed ?? tbl.rows_scanned} {t(store.lang, 'rows')}" tone="dim" />
+          <Badge text="{tbl.stats?.findings_count ?? tbl.findings.length} {t(store.lang, 'findings')}" tone={(tbl.stats?.findings_count ?? tbl.findings.length) > 0 ? 'warn' : 'dim'} />
+          {#if tbl.failed}<Badge text={t(store.lang, 'status_failed')} tone="error" />{/if}
+          {#if tbl.cancelled}<Badge text={t(store.lang, 'status_cancelled')} tone="warn" />{/if}
           {#if tbl.findings_truncated}
             <Badge text={t(store.lang, 'truncated_cap')} tone="warn" />
           {/if}
@@ -216,6 +276,9 @@ const firstOpen = $derived(
           <span class="dim mono">{fmtDur(tbl.duration_ms)}</span>
         </summary>
         <div class="acc-body">
+          {#if tbl.pagination_note}
+            <div class="dim">{tbl.pagination_note}</div>
+          {/if}
           {#if tbl.error}
             <div class="error-box"><Icon name="warning" size={12} /> {tbl.error}</div>
           {/if}

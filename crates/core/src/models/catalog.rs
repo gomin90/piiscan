@@ -1,6 +1,6 @@
 //! Curated model catalog: what piiscan recommends out of the box and why.
 //! Every repo/file below was verified to exist on Hugging Face (2026-12).
-//! After download, inference is fully offline (air-gap friendly).
+//! Download and verification are available; local GGUF/ONNX inference is not implemented.
 use serde::{Deserialize, Serialize};
 
 /// Inference role of a model.

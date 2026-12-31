@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 Version line inherited from the legacy Python piiscan (v0.7.x, preserved on the
 `legacy-py` branch and its tags); the Rust rewrite picks up at 0.8.0.
 
+## [0.9.0] - 2026-12-31
+
+### Added
+- TypeSafe Jev support through the native `/v1/systemone` Choice API, BYO LLM through custom or subscribed OpenAI-compatible completions endpoints, Anthropic Claude through Messages API, and Alibaba Qwen3.8-Max through Model Studio OpenAI-compatible endpoints; no local GGUF/ONNX runtime is required. API keys are read only from provider-specific environment variables or `PIISCAN_LLM_API_KEY`.
+- Official connection references for AWS Bedrock Evaluations, Meta Llama Guard 4, Alibaba Qwen3Guard/Qwen3.8-Max evaluation, Mistral Moderation 2603, and Azure AI Content Safety, with safety/evaluation APIs kept distinct from PII judge backends.
+- Optional AI second-pass review in Scan, with masked values and sanitized metadata sent to the configured external endpoint.
+- Direct HTML report opening from the result view using a private `runs/` file and the OS default browser.
+- Seoul Alrim (서울알림체) fonts from https://noonnu.cc/font_page/1604 in the UI and standalone HTML reports.
+
 ## [0.8.3] - 2026-12-30
 
 ### Added

@@ -1,7 +1,9 @@
 //! Schema / table / column metadata discovery.
 //! This is the data source for Function B (metadata-only PII analysis) and
 //! for the GUI explorer tree.
-use anyhow::{Context as _, Result};
+use std::time::Duration;
+
+use anyhow::{bail, Context as _, Result};
 use serde::{Deserialize, Serialize};
 use sqlx::AnyPool;
 use sqlx::Row as _;
@@ -28,6 +30,9 @@ pub struct ColumnInfo {
     pub data_type: String,
     pub is_nullable: bool,
     pub is_primary_key: bool,
+    /// One-based position in the table's primary-key constraint. 0 means not a PK.
+    #[serde(default)]
+    pub primary_key_position: i64,
     pub max_length: Option<i64>,
     pub comment: Option<String>,
 }
@@ -128,10 +133,16 @@ pub async fn list_columns(
 ) -> Result<Vec<ColumnInfo>> {
     kind.validate_ident(schema)?;
     kind.validate_ident(table)?;
-    match kind {
-        DbKind::Sqlite => list_columns_sqlite(pool, schema, table).await,
-        DbKind::Postgres => list_columns_pg(pool, schema, table).await,
-        DbKind::Mysql => list_columns_std(kind, pool, schema, table).await,
+    let metadata = async {
+        match kind {
+            DbKind::Sqlite => list_columns_sqlite(pool, schema, table).await,
+            DbKind::Postgres => list_columns_pg(pool, schema, table).await,
+            DbKind::Mysql => list_columns_std(kind, pool, schema, table).await,
+        }
+    };
+    match tokio::time::timeout(Duration::from_secs(10), metadata).await {
+        Ok(result) => result,
+        Err(_) => bail!("list_columns timed out after 10s"),
     }
 }
 
@@ -143,38 +154,68 @@ async fn list_columns_sqlite(pool: &AnyPool, schema: &str, table: &str) -> Resul
         .fetch_all(pool)
         .await
         .context("PRAGMA table_info failed")?;
-    let mut pks: std::collections::HashSet<String> = Default::default();
+    let pk_count = rows
+        .iter()
+        .filter(|r| r.try_get::<Option<i64>, _>(5).ok().flatten().unwrap_or(0) > 0)
+        .count();
+    let single_integer_pk = pk_count == 1
+        && rows.iter().any(|r| {
+            let pk = r.try_get::<Option<i64>, _>(5).ok().flatten().unwrap_or(0);
+            let data_type = r
+                .try_get::<Option<String>, _>(2)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            pk > 0 && data_type.trim().eq_ignore_ascii_case("integer")
+        });
+    // A single INTEGER PRIMARY KEY is a rowid alias only when SQLite does not
+    // create a separate PK index. In particular, INTEGER PRIMARY KEY DESC is
+    // nullable and must not be mistaken for a rowid alias.
+    let rowid_alias = if single_integer_pk {
+        let index_sql = format!("PRAGMA index_list({qname})");
+        let indexes = sqlx::query(sqlx::AssertSqlSafe(index_sql))
+            .fetch_all(pool)
+            .await
+            .context("PRAGMA index_list failed")?;
+        let mut alias = true;
+        for index in indexes {
+            match index.try_get::<Option<String>, _>(3) {
+                Ok(Some(origin)) if origin == "pk" => alias = false,
+                Ok(Some(_)) => {}
+                _ => alias = false,
+            }
+        }
+        alias
+    } else {
+        false
+    };
+
     let mut cols = Vec::with_capacity(rows.len());
     for r in &rows {
         let position: i64 = r.try_get(0)?;
         let name: String = r.try_get(1)?;
         let data_type: String = r.try_get::<Option<String>, _>(2)?.unwrap_or_default();
         let notnull: i64 = r.try_get::<Option<i64>, _>(3)?.unwrap_or(0);
+        // PRAGMA table_info returns the one-based PK ordinal, not just a flag.
         let pk: i64 = r.try_get::<Option<i64>, _>(5)?.unwrap_or(0);
-        if pk > 0 {
-            pks.insert(name.clone());
-        }
+        let is_rowid_alias =
+            rowid_alias && pk == 1 && data_type.trim().eq_ignore_ascii_case("integer");
         cols.push(ColumnInfo {
             schema: schema.to_string(),
             table: table.to_string(),
             name,
             position,
             data_type,
-            is_nullable: notnull == 0,
-            is_primary_key: false,
+            is_nullable: notnull == 0 && !is_rowid_alias,
+            is_primary_key: pk > 0,
+            primary_key_position: pk,
             max_length: None,
             comment: None,
         });
     }
-    for c in cols.iter_mut() {
-        c.is_primary_key = pks.contains(&c.name);
-    }
     Ok(cols)
 }
 
-fn pk_set_contains(set: &std::collections::HashSet<String>, name: &str) -> bool {
-    set.contains(name)
-}
 /// PostgreSQL column listing via pg_catalog (never privilege-filtered, unlike
 /// information_schema.columns which can error or hide rows for restricted roles).
 async fn list_columns_pg(pool: &AnyPool, schema: &str, table: &str) -> Result<Vec<ColumnInfo>> {
@@ -192,25 +233,28 @@ async fn list_columns_pg(pool: &AnyPool, schema: &str, table: &str) -> Result<Ve
         .await
         .context("failed to list columns")?;
 
-    let mut pks: std::collections::HashSet<String> = Default::default();
-    let pk_sql = "SELECT a.attname::text \
+    let mut pk_positions: std::collections::HashMap<String, i64> = Default::default();
+    // unnest(... WITH ORDINALITY) preserves the actual composite-PK order.
+    // Failure is fatal: guessing table order could skip rows during pagination.
+    let pk_sql = "SELECT a.attname::text, (k.ord)::int8 \
                   FROM pg_catalog.pg_index i \
-                  JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid \
-                    AND a.attnum = ANY(i.indkey) \
+                  CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord) \
+                  JOIN pg_catalog.pg_attribute a \
+                    ON a.attrelid = i.indrelid AND a.attnum = k.attnum \
                   JOIN pg_catalog.pg_class c ON c.oid = i.indrelid \
                   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-                  WHERE n.nspname = $1 AND c.relname = $2 AND i.indisprimary";
-    if let Ok(pk_rows) = sqlx::query(pk_sql)
+                  WHERE n.nspname = $1 AND c.relname = $2 AND i.indisprimary \
+                  ORDER BY k.ord";
+    let pk_rows = sqlx::query(pk_sql)
         .bind(schema.to_string())
         .bind(table.to_string())
         .fetch_all(pool)
         .await
-    {
-        for r in &pk_rows {
-            if let Ok(n) = r.try_get::<String, _>(0) {
-                pks.insert(n);
-            }
-        }
+        .context("failed to list PostgreSQL primary keys")?;
+    for r in &pk_rows {
+        let name = r.try_get::<String, _>(0)?;
+        let ordinal = r.try_get::<i64, _>(1)?;
+        pk_positions.insert(name, ordinal);
     }
 
     let cm_sql = "SELECT a.attname::text, pg_catalog.col_description(a.attrelid, a.attnum) \
@@ -251,12 +295,14 @@ async fn list_columns_pg(pool: &AnyPool, schema: &str, table: &str) -> Result<Ve
             data_type,
             is_nullable: nullable,
             is_primary_key: false,
+            primary_key_position: 0,
             max_length: None,
             comment,
         });
     }
     for c in cols.iter_mut() {
-        c.is_primary_key = pk_set_contains(&pks, &c.name);
+        c.primary_key_position = pk_positions.get(&c.name).copied().unwrap_or(0);
+        c.is_primary_key = c.primary_key_position > 0;
     }
     Ok(cols)
 }
@@ -271,7 +317,7 @@ async fn list_columns_std(
 ) -> Result<Vec<ColumnInfo>> {
     let mut cols: Vec<ColumnInfo> = Vec::new();
     let mut comments: std::collections::HashMap<String, String> = Default::default();
-    let mut pks: std::collections::HashSet<String> = Default::default();
+    let mut pk_positions: std::collections::HashMap<String, i64> = Default::default();
 
     let comment_col = if kind == DbKind::Mysql {
         ", column_comment"
@@ -312,28 +358,31 @@ async fn list_columns_std(
             data_type,
             is_nullable: !is_nullable.eq_ignore_ascii_case("NO"),
             is_primary_key: false,
+            primary_key_position: 0,
             max_length,
             comment,
         });
     }
 
-    let pk_sql = "SELECT kcu.column_name \
+    let pk_sql = "SELECT kcu.column_name, kcu.ordinal_position \
                   FROM information_schema.table_constraints tc \
                   JOIN information_schema.key_column_usage kcu \
                     ON tc.constraint_name = kcu.constraint_name \
+                   AND tc.table_schema = kcu.table_schema \
+                   AND tc.table_name = kcu.table_name \
                   WHERE tc.table_schema = $1 AND tc.table_name = $2 \
-                    AND tc.constraint_type = 'PRIMARY KEY'";
-    if let Ok(pk_rows) = sqlx::query(pk_sql)
+                    AND tc.constraint_type = 'PRIMARY KEY' \
+                  ORDER BY kcu.ordinal_position";
+    let pk_rows = sqlx::query(pk_sql)
         .bind(schema.to_string())
         .bind(table.to_string())
         .fetch_all(pool)
         .await
-    {
-        for r in &pk_rows {
-            if let Ok(n) = r.try_get::<String, _>(0) {
-                pks.insert(n);
-            }
-        }
+        .context("failed to list primary keys")?;
+    for r in &pk_rows {
+        let name = r.try_get::<String, _>(0)?;
+        let ordinal = r.try_get::<i64, _>(1)?;
+        pk_positions.insert(name, ordinal);
     }
 
     if kind == DbKind::Postgres {
@@ -362,7 +411,8 @@ async fn list_columns_std(
     }
 
     for c in cols.iter_mut() {
-        c.is_primary_key = pk_set_contains(&pks, &c.name);
+        c.primary_key_position = pk_positions.get(&c.name).copied().unwrap_or(0);
+        c.is_primary_key = c.primary_key_position > 0;
         if c.comment.is_none() {
             c.comment = comments.get(&c.name).cloned();
         }

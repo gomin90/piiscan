@@ -111,11 +111,14 @@ pub fn analyze_rows(findings: &[LocatedFinding]) -> Vec<RowAnalysis> {
 /// Recompute after rule/AI updates and include metadata-only sensitive risks.
 pub fn refresh(result: &mut ScanTableResult) {
     result.row_analysis = analyze_rows(&result.findings);
-    result.sensitive_review_required = result.row_analysis.iter().any(|row| row.has_sensitive_data)
-        || result
-            .meta_risks
-            .iter()
-            .any(|risk| risk.pii_type.is_sensitive());
+    // The scanner may already have observed sensitive findings that were not
+    // retained because of the detail cap. Never clear that fact here.
+    result.sensitive_review_required |=
+        result.row_analysis.iter().any(|row| row.has_sensitive_data)
+            || result
+                .meta_risks
+                .iter()
+                .any(|risk| risk.pii_type.is_sensitive());
 }
 
 #[cfg(test)]

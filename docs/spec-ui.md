@@ -5,7 +5,7 @@
 >
 > ```ts
 > type ScanMode = 'meta_only' | 'full';
-> type ScanStatus = 'pending' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
+> type ScanStatus = 'pending' | 'running' | 'paused' | 'done' | 'partial' | 'failed' | 'cancelled';
 > interface ScanOptions { mode: ScanMode; tables: string[]; batch_size: number; max_rows: number; sample_rate: number; ai_review: boolean; include_clean: boolean }
 > // defaults: { mode:'full', tables:[], batch_size:5000, max_rows:0, sample_rate:1.0, ai_review:false, include_clean:false }
 > // tables: "schema.table" 문자열 배열, 빈 배열 = 전체 테이블

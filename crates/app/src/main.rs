@@ -6,7 +6,7 @@
 mod release;
 
 use std::collections::HashMap;
-use std::io::Write as _;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -19,12 +19,40 @@ use piiscan_core::db::{
 use piiscan_core::models::catalog::CatalogModel;
 use piiscan_core::models::hub::HubModel;
 use piiscan_core::models::{InstalledModel, ModelManager};
-use piiscan_core::rules::RuleEngine;
-use piiscan_core::scan::{
-    start_scan, ScanContext, ScanHandle, ScanOptions, ScanProgress, ScanResult,
+use piiscan_core::report::streaming::{
+    write_legacy_csv, write_legacy_html, write_legacy_jsonl, write_legacy_raw_csv,
+    write_persistent_csv, write_persistent_html, write_persistent_jsonl, ExportControl,
+    ExportProgress,
 };
+use piiscan_core::rules::RuleEngine;
+use piiscan_core::scan::planner::PlanReport;
+use piiscan_core::scan::result_store::{
+    ColumnSummaryRecord, FindingSampleRecord, Page, ResultSort, ResultStore, ScanErrorRecord,
+    StoredScanRun, TableProgressRecord, TableSummaryRecord,
+};
+use piiscan_core::scan::{
+    start_persistent_scan, start_scan, RawExportRecord, ScanContext, ScanHandle, ScanOptions,
+    ScanProgress, ScanResult,
+};
+use serde::Serialize;
 use tauri::{Emitter, State};
 use tauri_plugin_dialog::DialogExt;
+
+struct ExportJob {
+    control: Arc<ExportControl>,
+    format: String,
+    status: String,
+}
+
+#[derive(Serialize)]
+struct ExportJobStatus {
+    run_id: String,
+    format: String,
+    status: String,
+    records_written: u64,
+    bytes_written: u64,
+    cancelled: bool,
+}
 
 struct AppState {
     paths: AppPaths,
@@ -32,6 +60,7 @@ struct AppState {
     pools: PoolCache,
     models: Arc<ModelManager>,
     scans: Mutex<HashMap<String, ScanHandle>>,
+    exports: Mutex<HashMap<String, ExportJob>>,
 }
 
 fn main() {
@@ -52,6 +81,7 @@ fn main() {
         pools: PoolCache::new(),
         models: Arc::new(ModelManager::new(&paths)),
         scans: Mutex::new(HashMap::new()),
+        exports: Mutex::new(HashMap::new()),
         paths,
     };
 
@@ -77,10 +107,24 @@ fn main() {
             settings_save,
             ai_status,
             scan_start,
+            scan_start_persistent,
             scan_progress,
             scan_cancel,
             scan_result,
+            scan_plan,
+            scan_run_summary,
+            scan_table_summaries,
+            scan_table_summaries_sorted,
+            scan_column_summaries,
+            scan_column_summaries_sorted,
+            scan_finding_samples,
+            scan_finding_samples_sorted,
+            scan_error_page,
+            scan_table_progress,
             export_report,
+            export_cancel,
+            export_progress,
+            open_html_report,
             choose_export_path,
             check_for_updates,
         ])
@@ -315,23 +359,21 @@ fn ai_status(state: State<'_, AppState>) -> AiStatus {
 // Scan orchestration
 // ---------------------------------------------------------------------------
 
-#[tauri::command]
-async fn scan_start(
-    state: State<'_, AppState>,
-    conn_id: String,
+async fn scan_context_for(
+    state: &AppState,
+    conn_id: &str,
     options: ScanOptions,
-) -> Result<String, String> {
-    let store = load_store(&state);
+) -> Result<Arc<ScanContext>, String> {
+    let store = load_store(state);
     let cfg = store
-        .get(&conn_id)
+        .get(conn_id)
         .cloned()
         .ok_or_else(|| format!("connection not found: {conn_id}"))?;
     let kind = cfg.kind;
     let label = cfg.masked_display();
     let pool = state.pools.pool(&cfg).await.map_err(|e| e.to_string())?;
-
     let settings = state.settings.lock().expect("settings lock").clone();
-    let ctx = Arc::new(ScanContext {
+    Ok(Arc::new(ScanContext {
         pool,
         kind,
         engine: Arc::new(RuleEngine::with_paths(&state.paths)),
@@ -339,9 +381,23 @@ async fn scan_start(
         _models: Arc::clone(&state.models),
         options,
         label,
-    });
+    }))
+}
 
-    let handle = start_scan(ctx);
+async fn start_scan_handle(
+    state: &AppState,
+    conn_id: &str,
+    options: ScanOptions,
+    persistent: bool,
+) -> Result<String, String> {
+    let ctx = scan_context_for(state, conn_id, options).await?;
+    // Keep the original command's legacy result/raw-export behavior available
+    // to older IPC clients. The current UI explicitly opts into persistent mode.
+    let handle = if persistent {
+        start_persistent_scan(ctx)
+    } else {
+        start_scan(ctx)
+    };
     let run_id = handle.progress().run_id;
     {
         let mut scans = state.scans.lock().expect("scans lock");
@@ -353,6 +409,24 @@ async fn scan_start(
         scans.insert(run_id.clone(), handle);
     }
     Ok(run_id)
+}
+
+#[tauri::command]
+async fn scan_start(
+    state: State<'_, AppState>,
+    conn_id: String,
+    options: ScanOptions,
+) -> Result<String, String> {
+    start_scan_handle(&state, &conn_id, options, false).await
+}
+
+#[tauri::command]
+async fn scan_start_persistent(
+    state: State<'_, AppState>,
+    conn_id: String,
+    options: ScanOptions,
+) -> Result<String, String> {
+    start_scan_handle(&state, &conn_id, options, true).await
 }
 
 #[tauri::command]
@@ -385,6 +459,314 @@ fn scan_result(state: State<'_, AppState>, run_id: String) -> Result<Option<Scan
         .ok_or_else(|| format!("unknown run: {run_id}"))
 }
 
+async fn persistent_store_for(state: &AppState, run_id: &str) -> Result<ResultStore, String> {
+    let existing = {
+        let scans = state.scans.lock().expect("scans lock");
+        scans
+            .get(run_id)
+            .and_then(|handle| handle.persistent_store())
+    };
+    if let Some(store) = existing {
+        return Ok(store);
+    }
+    ResultStore::open_existing_for_run(&state.paths, run_id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+fn begin_export(
+    state: &AppState,
+    run_id: &str,
+    format: &str,
+) -> Result<Arc<ExportControl>, String> {
+    let control = Arc::new(ExportControl::new());
+    let mut jobs = state.exports.lock().expect("exports lock");
+    if jobs
+        .get(run_id)
+        .is_some_and(|job| matches!(job.status.as_str(), "running" | "cancelling"))
+    {
+        return Err(format!("export already running for run: {run_id}"));
+    }
+    jobs.insert(
+        run_id.to_string(),
+        ExportJob {
+            control: control.clone(),
+            format: format.to_string(),
+            status: "running".into(),
+        },
+    );
+    Ok(control)
+}
+
+fn finish_export(
+    state: &AppState,
+    run_id: &str,
+    format: &str,
+    control: Arc<ExportControl>,
+    status: &str,
+) {
+    let mut jobs = state.exports.lock().expect("exports lock");
+    if jobs.len() >= 64 {
+        jobs.retain(|id, job| {
+            id == run_id || matches!(job.status.as_str(), "running" | "cancelling")
+        });
+    }
+    // Keep the same control so final progress and cancellation state remain
+    // observable after the worker has finished.
+    jobs.insert(
+        run_id.to_string(),
+        ExportJob {
+            control,
+            format: format.to_string(),
+            status: status.to_string(),
+        },
+    );
+}
+
+#[tauri::command]
+fn export_cancel(state: State<'_, AppState>, run_id: String) -> Result<(), String> {
+    let mut jobs = state.exports.lock().expect("exports lock");
+    let job = jobs
+        .get_mut(&run_id)
+        .ok_or_else(|| format!("unknown export run: {run_id}"))?;
+    if job.status == "running" {
+        job.control.cancel();
+        job.status = "cancelling".into();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn export_progress(state: State<'_, AppState>, run_id: String) -> Result<ExportJobStatus, String> {
+    let jobs = state.exports.lock().expect("exports lock");
+    let job = jobs
+        .get(&run_id)
+        .ok_or_else(|| format!("unknown export run: {run_id}"))?;
+    let progress = job.control.progress();
+    let status = if job.status == "running" && progress.cancelled {
+        "cancelling"
+    } else {
+        job.status.as_str()
+    };
+    Ok(ExportJobStatus {
+        run_id,
+        format: job.format.clone(),
+        status: status.into(),
+        records_written: progress.records_written,
+        bytes_written: progress.bytes_written,
+        cancelled: progress.cancelled,
+    })
+}
+
+/// Metadata-only planner preview. It never starts a scan or reads cell values.
+#[tauri::command]
+async fn scan_plan(
+    state: State<'_, AppState>,
+    conn_id: String,
+    options: ScanOptions,
+) -> Result<PlanReport, String> {
+    let store = load_store(&state);
+    let cfg = store
+        .get(&conn_id)
+        .cloned()
+        .ok_or_else(|| format!("connection not found: {conn_id}"))?;
+    let pool = state.pools.pool(&cfg).await.map_err(|e| e.to_string())?;
+    let settings = state.settings.lock().expect("settings lock").clone();
+    let ctx = Arc::new(ScanContext {
+        pool,
+        kind: cfg.kind,
+        engine: Arc::new(RuleEngine::with_paths(&state.paths)),
+        ai: Arc::new(AiEngine::new(&settings, &state.models, &state.paths)),
+        _models: Arc::clone(&state.models),
+        options,
+        label: cfg.masked_display(),
+    });
+    let preview_id = format!("run-plan-{}", uuid::Uuid::new_v4().simple());
+    Ok(piiscan_core::scan::planner::plan_run(&ctx, &preview_id).await)
+}
+
+#[tauri::command]
+async fn scan_run_summary(
+    state: State<'_, AppState>,
+    run_id: String,
+) -> Result<StoredScanRun, String> {
+    let store = persistent_store_for(&state, &run_id).await?;
+    store
+        .get_run(&run_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("unknown persisted run: {run_id}"))
+}
+
+#[tauri::command]
+async fn scan_table_summaries(
+    state: State<'_, AppState>,
+    run_id: String,
+    table_id: Option<String>,
+    limit: usize,
+    offset: u64,
+) -> Result<Page<TableSummaryRecord>, String> {
+    let store = persistent_store_for(&state, &run_id).await?;
+    store
+        .table_summaries(&run_id, table_id.as_deref(), limit, offset)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn scan_column_summaries(
+    state: State<'_, AppState>,
+    run_id: String,
+    table_id: String,
+    pii_type: Option<String>,
+    search: Option<String>,
+    limit: usize,
+    offset: u64,
+) -> Result<Page<ColumnSummaryRecord>, String> {
+    let store = persistent_store_for(&state, &run_id).await?;
+    store
+        .column_summaries(
+            &run_id,
+            &table_id,
+            pii_type.as_deref(),
+            search.as_deref(),
+            limit,
+            offset,
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn scan_finding_samples(
+    state: State<'_, AppState>,
+    run_id: String,
+    table_id: Option<String>,
+    column_id: Option<String>,
+    pii_type: Option<String>,
+    search: Option<String>,
+    limit: usize,
+    offset: u64,
+) -> Result<Page<FindingSampleRecord>, String> {
+    let store = persistent_store_for(&state, &run_id).await?;
+    store
+        .finding_samples(
+            &run_id,
+            table_id.as_deref(),
+            column_id.as_deref(),
+            pii_type.as_deref(),
+            search.as_deref(),
+            limit,
+            offset,
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Additive paged query with store-side ordering. The original command above
+/// remains available for existing IPC clients.
+#[tauri::command]
+async fn scan_table_summaries_sorted(
+    state: State<'_, AppState>,
+    run_id: String,
+    table_id: Option<String>,
+    limit: usize,
+    offset: u64,
+    sort: Option<ResultSort>,
+) -> Result<Page<TableSummaryRecord>, String> {
+    let store = persistent_store_for(&state, &run_id).await?;
+    store
+        .table_summaries_sorted(&run_id, table_id.as_deref(), limit, offset, sort)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn scan_column_summaries_sorted(
+    state: State<'_, AppState>,
+    run_id: String,
+    table_id: String,
+    pii_type: Option<String>,
+    search: Option<String>,
+    limit: usize,
+    offset: u64,
+    sort: Option<ResultSort>,
+) -> Result<Page<ColumnSummaryRecord>, String> {
+    let store = persistent_store_for(&state, &run_id).await?;
+    store
+        .column_summaries_sorted(
+            &run_id,
+            &table_id,
+            pii_type.as_deref(),
+            search.as_deref(),
+            limit,
+            offset,
+            sort,
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn scan_finding_samples_sorted(
+    state: State<'_, AppState>,
+    run_id: String,
+    table_id: Option<String>,
+    column_id: Option<String>,
+    pii_type: Option<String>,
+    search: Option<String>,
+    limit: usize,
+    offset: u64,
+    sort: Option<ResultSort>,
+) -> Result<Page<FindingSampleRecord>, String> {
+    let store = persistent_store_for(&state, &run_id).await?;
+    store
+        .finding_samples_sorted(
+            &run_id,
+            table_id.as_deref(),
+            column_id.as_deref(),
+            pii_type.as_deref(),
+            search.as_deref(),
+            limit,
+            offset,
+            sort,
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn scan_error_page(
+    state: State<'_, AppState>,
+    run_id: String,
+    table_id: Option<String>,
+    limit: usize,
+    offset: u64,
+) -> Result<Page<ScanErrorRecord>, String> {
+    let store = persistent_store_for(&state, &run_id).await?;
+    store
+        .errors(&run_id, table_id.as_deref(), limit, offset)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn scan_table_progress(
+    state: State<'_, AppState>,
+    run_id: String,
+    limit: usize,
+    offset: u64,
+) -> Result<Page<TableProgressRecord>, String> {
+    let store = persistent_store_for(&state, &run_id).await?;
+    store
+        .progress(&run_id, limit, offset)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Ask for a user-selected destination without blocking Tauri's main thread.
 #[tauri::command]
 async fn choose_export_path(
@@ -395,7 +777,8 @@ async fn choose_export_path(
         "html" => ("html", "HTML 보고서 저장"),
         "csv" => ("csv", "원본 PII CSV 저장"),
         "csv_masked" => ("csv", "마스킹 CSV 저장"),
-        _ => return Err("format must be html, csv, or csv_masked".into()),
+        "jsonl" => ("jsonl", "JSONL 보고서 저장"),
+        _ => return Err("format must be html, csv, csv_masked, or jsonl".into()),
     };
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog()
@@ -422,53 +805,184 @@ async fn choose_export_path(
     selected
 }
 
+enum ReportSource {
+    Legacy {
+        result: Box<ScanResult>,
+        raw_records: Vec<RawExportRecord>,
+    },
+    Persistent(ResultStore),
+}
+
+async fn report_source(
+    state: &AppState,
+    run_id: &str,
+    format: &str,
+) -> Result<ReportSource, String> {
+    // Masked/streamed reports can use the sidecar even for a legacy handle, so
+    // they retain DB/rule metadata. Raw CSV must use the legacy handle instead.
+    if format != "csv" {
+        if let Ok(store) = persistent_store_for(state, run_id).await {
+            return Ok(ReportSource::Persistent(store));
+        }
+    }
+    // A legacy handle has the full masked result and, for the explicit raw CSV
+    // command, its raw records. Persistent handles deliberately do not.
+    let handle = state.scans.lock().expect("scans lock").get(run_id).cloned();
+    if let Some(handle) = handle {
+        if let Some(result) = handle.result() {
+            return Ok(ReportSource::Legacy {
+                result: Box::new(result),
+                raw_records: handle.raw_export_records(),
+            });
+        }
+    }
+    Ok(ReportSource::Persistent(
+        persistent_store_for(state, run_id).await?,
+    ))
+}
+
+async fn write_report<W: Write + Send>(
+    source: ReportSource,
+    run_id: &str,
+    format: &str,
+    output: &mut W,
+    control: &ExportControl,
+) -> anyhow::Result<ExportProgress> {
+    match source {
+        ReportSource::Legacy {
+            result,
+            raw_records,
+        } => match format {
+            "html" => write_legacy_html(&result, output, control),
+            "csv" => write_legacy_raw_csv(&result, &raw_records, output, control),
+            "csv_masked" => write_legacy_csv(&result, output, control),
+            "jsonl" => write_legacy_jsonl(&result, output, control),
+            _ => anyhow::bail!("unsupported export format: {format}"),
+        },
+        ReportSource::Persistent(store) => {
+            if format == "csv" {
+                anyhow::bail!(
+                    "raw PII CSV is unavailable for persistent scans because raw values are not retained; use csv_masked or jsonl"
+                );
+            }
+            match format {
+                "html" => write_persistent_html(&store, run_id, output, control).await,
+                "csv_masked" => write_persistent_csv(&store, run_id, output, control).await,
+                "jsonl" => write_persistent_jsonl(&store, run_id, output, control).await,
+                _ => anyhow::bail!("unsupported export format: {format}"),
+            }
+        }
+    }
+}
+
+fn private_temp_file(parent: &Path) -> Result<tempfile::NamedTempFile, String> {
+    let temp = tempfile::Builder::new()
+        .prefix(".piiscan-export-")
+        .tempfile_in(parent)
+        .map_err(|e| {
+            format!(
+                "failed to create temporary export in {}: {e}",
+                parent.display()
+            )
+        })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("failed to protect temporary export: {e}"))?;
+    }
+    Ok(temp)
+}
+
+fn persist_private(temp: tempfile::NamedTempFile, path: &Path) -> Result<(), String> {
+    temp.as_file()
+        .sync_all()
+        .map_err(|e| format!("failed to sync export {}: {e}", path.display()))?;
+    temp.persist_noclobber(path)
+        .map(|_| ())
+        .map_err(|e| format!("failed to publish export {}: {e}", path.display()))
+}
+
 /// Write a report to a user-selected destination. HTML and masked CSV use only
 /// the public result DTO. The `csv` format is an explicit raw-PII export; raw
 /// records never cross the normal scan-result IPC boundary. `destination=None`
 /// retains the legacy private runs-directory fallback for older IPC clients.
 #[tauri::command]
-fn export_report(
+async fn export_report(
     state: State<'_, AppState>,
     run_id: String,
     format: String,
     destination: Option<String>,
 ) -> Result<String, String> {
-    let (result, raw_records) = {
-        let scans = state.scans.lock().expect("scans lock");
-        let handle = scans
-            .get(&run_id)
-            .ok_or_else(|| format!("unknown run: {run_id}"))?;
-        let result = handle
-            .result()
-            .ok_or_else(|| format!("scan result is not ready: {run_id}"))?;
-        let raw_records = if format == "csv" {
-            handle.raw_export_records()
+    if !matches!(format.as_str(), "html" | "csv" | "csv_masked" | "jsonl") {
+        return Err("format must be html, csv, csv_masked, or jsonl".into());
+    }
+    let control = begin_export(&state, &run_id, &format)?;
+    let result: Result<String, String> = async {
+        let source = report_source(&state, &run_id, &format).await?;
+        let extension = if format == "html" {
+            "html"
+        } else if format == "jsonl" {
+            "jsonl"
         } else {
-            Vec::new()
+            "csv"
         };
-        (result, raw_records)
-    };
-    let (extension, content) = match format.as_str() {
-        "html" => ("html", piiscan_core::report::render_html(&result)),
-        "csv" => (
-            "csv",
-            piiscan_core::report::render_csv_raw(&result, &raw_records),
-        ),
-        "csv_masked" => ("csv", piiscan_core::report::render_csv(&result)),
-        _ => return Err("format must be html, csv, or csv_masked".into()),
-    };
-    let path = match destination {
-        Some(destination) => selected_export_path(&destination, extension)?,
-        None => {
-            state.paths.ensure_dirs().map_err(|e| e.to_string())?;
-            state.paths.runs_dir().join(format!(
-                "piiscan-export-{}.{}",
-                uuid::Uuid::new_v4().simple(),
-                extension
-            ))
+        let path = match destination {
+            Some(destination) => selected_export_path(&destination, extension)?,
+            None => {
+                state.paths.ensure_dirs().map_err(|e| e.to_string())?;
+                state.paths.runs_dir().join(format!(
+                    "piiscan-export-{}.{}",
+                    uuid::Uuid::new_v4().simple(),
+                    extension
+                ))
+            }
+        };
+        let parent = path
+            .parent()
+            .ok_or_else(|| "export destination has no parent directory".to_string())?;
+        let mut temp = private_temp_file(parent)?;
+        write_report(source, &run_id, &format, temp.as_file_mut(), &control)
+            .await
+            .map_err(|e| e.to_string())?;
+        if control.is_cancelled() {
+            return Err("export cancelled".into());
         }
+        persist_private(temp, &path)?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+    .await;
+    let status = if control.is_cancelled() {
+        "cancelled"
+    } else if result.is_ok() {
+        "done"
+    } else {
+        "failed"
     };
-    write_private(&path, content.as_bytes())?;
+    finish_export(&state, &run_id, &format, control, status);
+    result
+}
+
+/// Create a masked HTML report in the private runs directory and open it with
+/// the OS default browser. No save dialog or raw PII export is involved.
+#[tauri::command]
+async fn open_html_report(state: State<'_, AppState>, run_id: String) -> Result<String, String> {
+    let source = report_source(&state, &run_id, "html").await?;
+    state.paths.ensure_dirs().map_err(|e| e.to_string())?;
+    let path = state.paths.runs_dir().join(format!(
+        "piiscan-report-{}.html",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let parent = path
+        .parent()
+        .ok_or_else(|| "report destination has no parent directory".to_string())?;
+    let mut temp = private_temp_file(parent)?;
+    let control = ExportControl::new();
+    write_report(source, &run_id, "html", temp.as_file_mut(), &control)
+        .await
+        .map_err(|e| e.to_string())?;
+    persist_private(temp, &path)?;
+    open_path(&path)?;
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -498,24 +1012,32 @@ fn selected_export_path(destination: &str, extension: &str) -> Result<PathBuf, S
     Ok(path)
 }
 
+#[cfg(test)]
 fn write_private(path: &Path, content: &[u8]) -> Result<(), String> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(path)
-        .map_err(|e| format!("failed to create export {}: {e}", path.display()))?;
-    if let Err(e) = file.write_all(content).and_then(|_| file.flush()) {
-        // Windows may not delete a file while its handle is still open.
-        drop(file);
-        let _ = std::fs::remove_file(path);
-        return Err(format!("failed to write export {}: {e}", path.display()));
-    }
-    Ok(())
+    let parent = path
+        .parent()
+        .ok_or_else(|| "export destination has no parent directory".to_string())?;
+    let mut temp = private_temp_file(parent)?;
+    temp.write_all(content)
+        .map_err(|e| format!("failed to write export {}: {e}", path.display()))?;
+    temp.flush()
+        .map_err(|e| format!("failed to flush export {}: {e}", path.display()))?;
+    persist_private(temp, path)
+}
+
+fn open_path(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut command = std::process::Command::new("explorer.exe");
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut command = std::process::Command::new("xdg-open");
+
+    command
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("failed to open HTML report {}: {e}", path.display()))
 }
 
 #[tauri::command]

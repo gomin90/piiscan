@@ -43,6 +43,9 @@ const DEFAULT_SETTINGS: Settings = {
   ai_cell_batch_size: 200,
   active_judge_model: null,
   active_ner_model: null,
+  llm_backend: 'none',
+  llm_base_url: '',
+  llm_model: '',
 };
 
 const state = {
@@ -238,17 +241,26 @@ async function invoke(cmd: string, args?: Args): Promise<unknown> {
     }
     case 'ai_status': {
       const s = state.settings;
+      const backend = s.llm_backend ?? 'none';
+      const note =
+        backend === 'jevai'
+          ? 'Jev는 TypeSafe System One Choice API로 연결합니다. TYPESAFE_API_KEY가 필요합니다.'
+          : backend === 'byo'
+            ? 'BYO LLM은 OpenAI 호환 completions API로 연결합니다.'
+            : backend === 'anthropic'
+              ? 'Anthropic은 Messages API로 연결합니다. ANTHROPIC_API_KEY와 모델 ID가 필요합니다.'
+              : backend === 'alibaba'
+                ? 'Alibaba는 Model Studio OpenAI 호환 API로 연결합니다. DASHSCOPE_API_KEY와 Base URL이 필요합니다.'
+                : s.language === 'ko'
+                  ? '기본 2차 검토는 오프라인 메타데이터 휴리스틱이며, 로컬 GGUF/ONNX 추론은 포함되지 않았습니다.'
+                  : 'The default second pass is offline metadata heuristics. Local GGUF/ONNX inference is not compiled in this build.';
       const status: AiStatus = {
         enabled: s.ai_enabled,
-        judge_backend: 'none',
-        judge_model: null,
+        judge_backend: backend,
+        judge_model: s.llm_model || null,
         ner_backend: 'none',
         ner_model: null,
-        notes: [
-          s.language === 'ko'
-            ? '스캔에서 메타데이터 2차 검토를 사용할 수 있습니다. 현재 빌드에는 모델 추론이 포함되지 않았습니다.'
-            : 'Metadata second-pass review is available from Scan. Model inference is not compiled in this build.',
-        ],
+        notes: [note],
       };
       return status;
     }
@@ -256,15 +268,16 @@ async function invoke(cmd: string, args?: Args): Promise<unknown> {
     // ---- release update notification (demo only; never installs anything) ----
     case 'check_for_updates':
       return {
-        current_version: '0.8.3',
+        current_version: '0.9.0',
         latest_version: 'v0.9.0',
         release_url: 'https://github.com/gomin90/piiscan/releases/tag/v0.9.0',
         published_at: null,
-        update_available: true,
+        update_available: false,
       } satisfies ReleaseStatus;
 
     // ---- scan ----
-    case 'scan_start': {
+    case 'scan_start':
+    case 'scan_start_persistent': {
       state.scanStep = 0;
       return `run-mock-${Date.now()}`;
     }

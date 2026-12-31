@@ -4,6 +4,9 @@
 //! DTO. An explicit raw CSV export additionally uses raw records retained inside
 //! the scan handle; it never re-reads the database. CSV is UTF-8 with a BOM so
 //! Korean spreadsheet applications open it correctly.
+
+pub mod streaming;
+
 use std::fmt::Write as _;
 
 use crate::rules::PiiType;
@@ -93,7 +96,7 @@ pub fn render_html(result: &ScanResult) -> String {
     let mut out = String::new();
     writeln!(
         out,
-        "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>piiscan 보고서</title><style>body{{font:14px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;margin:32px;color:#17221c;background:#f7f9f6}}main{{max-width:1400px;margin:auto}}h1{{margin-bottom:4px}}h2{{margin-top:28px}}.meta,.note{{color:#52615a}}.note{{padding:12px 16px;background:#fff4d6;border:1px solid #e7d39a;border-radius:8px}}table{{border-collapse:collapse;width:100%;margin:12px 0;background:white}}th,td{{border:1px solid #dce4de;padding:7px 9px;text-align:left;vertical-align:top}}th{{background:#eaf1ec}}td.num{{text-align:right}}.error{{color:#a33;white-space:pre-wrap}}</style></head><body><main>"
+        "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>piiscan 보고서</title><style>@font-face{{font-family:'SeoulAlrimTTF';src:url('https://cdn.jsdelivr.net/gh/projectnoonnu/2505-1@1.0/SeoulAlrimTTF-Medium.woff2') format('woff2');font-weight:500;font-style:normal;font-display:swap}}@font-face{{font-family:'SeoulAlrimTTF';src:url('https://cdn.jsdelivr.net/gh/projectnoonnu/2505-1@1.0/SeoulAlrimTTF-Bold.woff2') format('woff2');font-weight:700;font-style:normal;font-display:swap}}@font-face{{font-family:'SeoulAlrimTTF';src:url('https://cdn.jsdelivr.net/gh/projectnoonnu/2505-1@1.0/SeoulAlrimTTF-ExtraBold.woff2') format('woff2');font-weight:800;font-style:normal;font-display:swap}}@font-face{{font-family:'SeoulAlrimTTF';src:url('https://cdn.jsdelivr.net/gh/projectnoonnu/2505-1@1.0/SeoulAlrimTTF-Heavy.woff2') format('woff2');font-weight:900;font-style:normal;font-display:swap}}body{{font:14px/1.5 'SeoulAlrimTTF',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;margin:32px;color:#17221c;background:#f7f9f6}}main{{max-width:1400px;margin:auto}}h1{{margin-bottom:4px}}h2{{margin-top:28px}}.meta,.note{{color:#52615a}}.note{{padding:12px 16px;background:#fff4d6;border:1px solid #e7d39a;border-radius:8px}}table{{border-collapse:collapse;width:100%;margin:12px 0;background:white}}th,td{{border:1px solid #dce4de;padding:7px 9px;text-align:left;vertical-align:top}}th{{background:#eaf1ec}}td.num{{text-align:right}}.error{{color:#a33;white-space:pre-wrap}}</style></head><body><main>"
     )
     .unwrap();
     writeln!(out, "<h1>piiscan 스캔 보고서</h1>").unwrap();
@@ -405,6 +408,7 @@ mod tests {
                 duration_ms: 10,
                 ai_review_applied: false,
                 ai_notes: Vec::new(),
+                ..Default::default()
             },
             tables: vec![ScanTableResult {
                 schema: "main".into(),
@@ -427,6 +431,7 @@ mod tests {
                 findings_truncated: false,
                 row_analysis: Vec::new(),
                 sensitive_review_required: false,
+                ..Default::default()
             }],
         }
     }
@@ -480,5 +485,30 @@ mod tests {
         assert!(csv.contains("800101-1234567"));
         assert!(csv.contains("raw-pk-42"));
         assert!(csv.contains("checksum_ok+date_ok"));
+    }
+
+    #[test]
+    fn streaming_writers_keep_escaping_and_cancellation() {
+        let mut result = fixture();
+        result.tables[0].findings[0].masked_preview = "<script>alert(1)</script>".into();
+        let control = streaming::ExportControl::new();
+        let mut html = Vec::new();
+        streaming::write_legacy_html(&result, &mut html, &control).expect("stream HTML");
+        let html = String::from_utf8(html).expect("HTML UTF-8");
+        assert!(html.contains("&lt;script&gt;"));
+        assert!(!html.contains("<script>alert"));
+
+        result.tables[0].findings[0].masked_preview = "=SUM(A1)".into();
+        let control = streaming::ExportControl::new();
+        let mut csv = Vec::new();
+        streaming::write_legacy_csv(&result, &mut csv, &control).expect("stream CSV");
+        let csv = String::from_utf8(csv).expect("CSV UTF-8");
+        assert!(csv.contains("'=SUM(A1)"));
+
+        let cancelled = streaming::ExportControl::new();
+        cancelled.cancel();
+        let mut output = Vec::new();
+        assert!(streaming::write_legacy_jsonl(&result, &mut output, &cancelled).is_err());
+        assert!(output.is_empty());
     }
 }

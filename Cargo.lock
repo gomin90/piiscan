@@ -3263,7 +3263,7 @@ dependencies = [
 
 [[package]]
 name = "piiscan-app"
-version = "0.8.3"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3275,6 +3275,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "tempfile",
  "tokio",
  "tokio-stream",
  "tracing",
@@ -3284,7 +3285,7 @@ dependencies = [
 
 [[package]]
 name = "piiscan-cli"
-version = "0.8.3"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3298,7 +3299,7 @@ dependencies = [
 
 [[package]]
 name = "piiscan-core"
-version = "0.8.3"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "chrono",

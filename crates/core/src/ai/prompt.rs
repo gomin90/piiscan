@@ -1,10 +1,10 @@
-//! JEVS-style judgment prompt building & answer parsing (backend agnostic).
+//! OpenAI-compatible BYO judgment prompt building and answer parsing.
 //!
-//! The judgment protocol mirrors the proven "Jev-Style Decision Model"
-//! interaction: a shared STATE (what the scan knows), a QUESTION about one
-//! masked cell, and fixed OPTIONS (A/B/C/…). The model must answer with a
-//! single option letter; the parser maps it back to a PII type or "none".
-//! This module is pure logic and unit-tested without any model runtime.
+//! The judgment protocol uses a shared STATE (what the scan knows), a QUESTION
+//! about one masked cell, and fixed OPTIONS (A/B/C/…). The model must answer
+//! with a single option letter; the parser maps it back to a PII type or "none".
+//! TypeSafe Jev does not use this text prompt: it uses the native System One
+//! Choice request in `external.rs`. This module is pure logic and unit-tested.
 use crate::rules::PiiType;
 
 /// One judgment request built from a scan context.

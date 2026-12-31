@@ -24,6 +24,8 @@ futures.workspace = true
 tokio-stream.workspace = true
 uuid.workspace = true
 chrono.workspace = true
+# Reuse the workspace tempfile crate for atomic, no-clobber export files.
+tempfile.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 

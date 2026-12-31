@@ -94,6 +94,32 @@ pub enum ReviewMode {
     None,
 }
 
+/// External second-pass review backend. No GGUF/ONNX runtime is required.
+/// Jev uses TypeSafe's native System One API; BYO and Alibaba use an
+/// OpenAI-compatible chat-completions endpoint. Anthropic uses the Messages API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LlmBackend {
+    #[default]
+    None,
+    Jevai,
+    Byo,
+    Anthropic,
+    Alibaba,
+}
+
+impl LlmBackend {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Jevai => "jevai",
+            Self::Byo => "byo",
+            Self::Anthropic => "anthropic",
+            Self::Alibaba => "alibaba",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -116,6 +142,12 @@ pub struct Settings {
     /// Installed-model keys chosen as the active judge / NER model.
     pub active_judge_model: Option<String>,
     pub active_ner_model: Option<String>,
+    /// External review backend (none = metadata heuristic).
+    pub llm_backend: LlmBackend,
+    /// Backend-specific API root or full endpoint URL.
+    pub llm_base_url: String,
+    /// Model identifier/alias sent to the external endpoint.
+    pub llm_model: String,
 }
 
 impl Default for Settings {
@@ -133,6 +165,9 @@ impl Default for Settings {
             ai_cell_batch_size: 200,
             active_judge_model: None,
             active_ner_model: None,
+            llm_backend: LlmBackend::None,
+            llm_base_url: String::new(),
+            llm_model: String::new(),
         }
     }
 }

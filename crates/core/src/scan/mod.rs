@@ -1,5 +1,8 @@
 //! Scan pipeline: orchestration, run state, progress/cancellation, results.
+pub mod aggregator;
 pub mod meta_scan;
+pub mod planner;
+pub mod result_store;
 pub mod row_analysis;
 pub mod table_scan;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,12 +16,13 @@ use crate::db::AnyPool;
 use crate::models::ModelManager;
 use crate::rules::{Finding, PiiType, RuleEngine};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScanMode {
     /// Metadata-only: schema + comments + column names (+ stats), no cell reads.
     MetaOnly,
     /// Full: streams cells through the rule engine (and optional AI review).
+    #[default]
     Full,
 }
 
@@ -30,6 +34,8 @@ pub enum ScanStatus {
     Running,
     Paused,
     Done,
+    /// Some tables succeeded and at least one table/selection step failed.
+    Partial,
     Failed,
     Cancelled,
 }
@@ -38,12 +44,30 @@ impl ScanStatus {
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
-            ScanStatus::Done | ScanStatus::Failed | ScanStatus::Cancelled
+            ScanStatus::Done | ScanStatus::Partial | ScanStatus::Failed | ScanStatus::Cancelled
         )
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Processing-stage counters. These are additive and defaulted so older
+/// serialized results remain readable. `rows_scanned` remains the legacy
+/// analyzed-row count; the new fields distinguish DB I/O from analysis.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ScanStats {
+    #[serde(default)]
+    pub rows_fetched: u64,
+    #[serde(default)]
+    pub rows_sampled: u64,
+    #[serde(default)]
+    pub rows_analyzed: u64,
+    #[serde(default)]
+    pub rows_with_findings: u64,
+    /// All accepted cell findings before detail retention, including dropped samples.
+    #[serde(default)]
+    pub findings_count: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScanTableResult {
     pub schema: String,
     pub table: String,
@@ -64,6 +88,25 @@ pub struct ScanTableResult {
     /// True when cell findings or metadata risks require sensitive-data review.
     #[serde(default)]
     pub sensitive_review_required: bool,
+    #[serde(default)]
+    pub stats: ScanStats,
+    /// True only for an actual table failure, not for retention warnings.
+    #[serde(default)]
+    pub failed: bool,
+    #[serde(default)]
+    pub cancelled: bool,
+    /// `keyset`, `offset`, or `metadata`.
+    #[serde(default)]
+    pub cursor_strategy: String,
+    /// True only when a persistent checkpoint can actually restore the scan.
+    /// Keyset pagination alone does not set this flag.
+    #[serde(default)]
+    pub resume_supported: bool,
+    #[serde(default)]
+    pub pagination_note: Option<String>,
+    /// Salted fingerprint of the last keyset cursor; never a raw key.
+    #[serde(default)]
+    pub checkpoint: Option<String>,
 }
 
 /// A rule/AI finding located at a concrete row+column.
@@ -120,7 +163,7 @@ pub struct MetaRisk {
     pub confidence: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScanSummary {
     pub run_id: String,
     pub connection_label: String,
@@ -130,11 +173,20 @@ pub struct ScanSummary {
     pub finished_at: Option<String>,
     pub tables_total: usize,
     pub tables_done: usize,
+    #[serde(default)]
+    pub tables_failed: usize,
     pub rows_scanned: u64,
     pub findings_total: usize,
+    #[serde(default)]
+    pub stats: ScanStats,
+    #[serde(default)]
+    pub selection_errors: Vec<String>,
     pub duration_ms: u64,
     pub ai_review_applied: bool,
     pub ai_notes: Vec<String>,
+    /// Persistent-store/planner warnings; older serialized results default to empty.
+    #[serde(default)]
+    pub persistence_notes: Vec<String>,
 }
 
 /// Live progress emitted during a run (UI polls or subscribes).
@@ -145,8 +197,12 @@ pub struct ScanProgress {
     pub current_table: Option<String>,
     pub tables_total: usize,
     pub tables_done: usize,
+    #[serde(default)]
+    pub tables_failed: usize,
     pub rows_scanned: u64,
     pub findings_total: usize,
+    #[serde(default)]
+    pub stats: ScanStats,
     /// Rows scanned in the current table (resumable runs may restart).
     pub rows_in_table: u64,
     pub message: String,
@@ -170,15 +226,12 @@ struct ScanInner {
     result: Mutex<Option<ScanResult>>,
     /// Raw export records are capped together with `result.findings`.
     raw_records: Mutex<Vec<RawExportRecord>>,
+    /// SQLite sidecar for the new paged result API. The legacy result field is
+    /// retained only for backward-compatible IPC/export clients.
+    store: Mutex<Option<result_store::ResultStore>>,
+    persistent_only: AtomicBool,
 }
 
-impl ScanInner {
-    fn set_status(&self, status: ScanStatus, message: impl Into<String>) {
-        let mut p = self.progress.lock().expect("progress lock");
-        p.status = status;
-        p.message = message.into();
-    }
-}
 /// Options for one scan run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanOptions {
@@ -228,18 +281,37 @@ impl ScanContext {
     }
 }
 
+/// Persistent scans keep only a small compatibility sample in the current
+/// table while aggregate events go to SQLite. The legacy path retains its
+/// existing configurable detail policy.
+const PERSISTENT_DETAIL_CAP: usize = 1_000;
+
 impl ScanHandle {
     pub fn progress(&self) -> ScanProgress {
         self.inner.progress.lock().expect("progress lock").clone()
     }
 
+    /// Legacy full-result view. Persistent handles intentionally return `None`;
+    /// their detailed results are queried through `persistent_store()` pages.
     pub fn result(&self) -> Option<ScanResult> {
+        if self.is_persistent_only() {
+            return None;
+        }
         self.inner.result.lock().expect("result lock").clone()
     }
 
     /// Return raw records for the app's explicit CSV export command only.
     /// There is no Tauri command that serializes this method's return value.
+    /// Persistent handles never retain raw export records.
+    /// Open handle for the new persistent, paged result APIs.
+    pub fn persistent_store(&self) -> Option<result_store::ResultStore> {
+        self.inner.store.lock().expect("result store lock").clone()
+    }
+
     pub fn raw_export_records(&self) -> Vec<RawExportRecord> {
+        if self.is_persistent_only() {
+            return Vec::new();
+        }
         self.inner
             .raw_records
             .lock()
@@ -255,38 +327,29 @@ impl ScanHandle {
             .push(record);
     }
 
-    /// Keep the raw records aligned with a retention-capped finding list.
-    pub(crate) fn truncate_raw_export_records(&self, schema: &str, table: &str, keep: usize) {
-        let mut records = self
-            .inner
-            .raw_records
-            .lock()
-            .expect("raw export records lock");
-        let mut seen = 0usize;
-        records.retain(|record| {
-            if record.schema == schema && record.table == table {
-                let keep_record = seen < keep;
-                seen += 1;
-                keep_record
-            } else {
-                true
-            }
-        });
-    }
-
     pub fn cancel(&self) {
         self.inner.cancel.store(true, Ordering::SeqCst);
-        self.inner.set_status(ScanStatus::Cancelled, "취소 요청됨");
+        // Cancellation is a request, not proof that the worker has stopped.
+        // Keep the run non-terminal until `run` has persisted its final summary;
+        // otherwise the UI can read a partially written result store.
+        let mut progress = self.inner.progress.lock().expect("progress lock");
+        if !progress.status.is_terminal() {
+            progress.message = "취소 요청됨; 스캔 종료를 기다리는 중".into();
+        }
     }
 
     pub fn is_cancelled(&self) -> bool {
         self.inner.cancel.load(Ordering::SeqCst)
     }
+
+    pub fn is_persistent_only(&self) -> bool {
+        self.inner.persistent_only.load(Ordering::SeqCst)
+    }
     /// Run the scan to completion (blocking the calling task).
     pub async fn run(self, ctx: Arc<ScanContext>) -> ScanResult {
         let opts = ctx.options.clone();
         let handle = self.clone();
-        let tables = table_scan::select_tables(&ctx).await;
+        let (tables, selection_errors) = table_scan::select_tables_detailed(&ctx).await;
         let total = tables.len();
         {
             let mut p = handle.inner.progress.lock().expect("progress lock");
@@ -296,17 +359,80 @@ impl ScanHandle {
         }
 
         let mut results = Vec::with_capacity(total);
-        let mut rows_total = 0u64;
+        let mut totals = ScanStats::default();
         let mut findings_total = 0usize;
+        let mut stored_details_total = 0usize;
+        let mut tables_failed = 0usize;
+        let mut tables_done = 0usize;
+        let mut succeeded = 0usize;
+        let mut any_cancelled = false;
         let mut ai_notes = Vec::new();
         let mut ai_review_applied = false;
-        // Retention cap from app settings (config.rs is read-only here, so the
-        // scan pipeline consumes it directly). 0 = unlimited.
+        // Retention cap from app settings. 0 = unlimited; a remaining budget of
+        // Some(0) means no more detail may be stored in subsequent tables.
         let retention_hits =
             crate::config::load_settings(&crate::config::AppPaths::resolve()).keep_detail_hits;
         let start = std::time::Instant::now();
         let started_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let run_id = handle.progress().run_id.clone();
+        let mut persistence_notes = Vec::new();
+        let paths = crate::config::AppPaths::resolve();
+        let mut store = match result_store::ResultStore::open_for_run(&paths, &run_id).await {
+            Ok(store) => Some(store),
+            Err(error) => {
+                persistence_notes.push(format!("result store unavailable: {error:#}"));
+                None
+            }
+        };
+        if let Some(existing) = store.clone() {
+            *handle.inner.store.lock().expect("result store lock") = Some(existing.clone());
+            let plan_report = planner::plan_tables(&ctx, &run_id, &tables).await;
+            persistence_notes.extend(plan_report.errors);
+            let initial_summary = ScanSummary {
+                run_id: run_id.clone(),
+                connection_label: ctx.connection_label(),
+                mode: opts.mode,
+                status: ScanStatus::Running,
+                started_at: started_at.clone(),
+                finished_at: None,
+                tables_total: total,
+                tables_done: 0,
+                tables_failed: 0,
+                rows_scanned: 0,
+                findings_total: 0,
+                stats: ScanStats::default(),
+                selection_errors: selection_errors.clone(),
+                duration_ms: 0,
+                ai_review_applied: false,
+                ai_notes: Vec::new(),
+                persistence_notes: persistence_notes.clone(),
+            };
+            if let Err(error) = existing
+                .create_run(
+                    &initial_summary,
+                    &opts,
+                    &ctx.connection_label(),
+                    "builtin-rules-v1",
+                    &plan_report.plans,
+                )
+                .await
+            {
+                persistence_notes.push(format!("result store initialization failed: {error:#}"));
+                store = None;
+                *handle.inner.store.lock().expect("result store lock") = None;
+            } else if let Err(error) = existing.set_database_type(&run_id, ctx.kind.label()).await {
+                persistence_notes.push(format!("database type metadata failed: {error:#}"));
+            }
+        }
+
+        // If the sidecar cannot be initialized, retain the legacy result/export
+        // path instead of silently dropping a persistent run's results.
+        if handle.is_persistent_only() && store.is_none() {
+            handle.inner.persistent_only.store(false, Ordering::SeqCst);
+            persistence_notes.push(
+                "persistent result store unavailable; legacy in-memory result fallback used".into(),
+            );
+        }
 
         for (i, t) in tables.iter().enumerate() {
             if handle.is_cancelled() {
@@ -317,10 +443,40 @@ impl ScanHandle {
                 p.current_table = Some(format!("{}.{}", t.schema, t.name));
                 p.message = format!("({}/{}) {}.{} 스캔 중", i + 1, total, t.schema, t.name);
             }
+            let aggregator = store.as_ref().map(|store| {
+                aggregator::ResultAggregator::new(
+                    store.clone(),
+                    run_id.clone(),
+                    t.schema.clone(),
+                    t.name.clone(),
+                )
+            });
             let mut table_result = match opts.mode {
                 ScanMode::MetaOnly => table_scan::scan_meta_only(&ctx, t).await,
                 ScanMode::Full => {
-                    let r = table_scan::scan_full(&ctx, t, &handle).await;
+                    let detail_limit = if handle.is_persistent_only() {
+                        let configured = if retention_hits > 0 {
+                            retention_hits
+                        } else {
+                            PERSISTENT_DETAIL_CAP
+                        };
+                        Some(
+                            configured
+                                .min(PERSISTENT_DETAIL_CAP)
+                                .saturating_sub(stored_details_total),
+                        )
+                    } else {
+                        (retention_hits > 0)
+                            .then(|| retention_hits.saturating_sub(stored_details_total))
+                    };
+                    let r = table_scan::scan_full_with_aggregator(
+                        &ctx,
+                        t,
+                        &handle,
+                        detail_limit,
+                        aggregator.as_ref(),
+                    )
+                    .await;
                     if opts.ai_review {
                         match maybe_ai_review(&ctx, &r).await {
                             Ok(Some((extra, notes))) => {
@@ -346,41 +502,81 @@ impl ScanHandle {
                     }
                 }
             };
-            // Recompute row summaries after the optional AI metadata pass so
-            // confidence/verdict updates are reflected without raw values.
-            row_analysis::refresh(&mut table_result);
-            // Retention cap (settings.keep_detail_hits): bound findings kept
-            // per run. Excess is truncated and surfaced via the display field.
-            if retention_hits > 0 && findings_total + table_result.findings.len() > retention_hits {
-                let keep = retention_hits.saturating_sub(findings_total);
-                table_result.findings.truncate(keep);
-                handle.truncate_raw_export_records(&t.schema, &t.name, keep);
-                table_result.findings_truncated = true;
-                let note =
-                    format!("keep_detail_hits cap ({retention_hits}) reached; findings truncated");
-                table_result.error = Some(match table_result.error {
-                    Some(e) => format!("{e}; {note}"),
-                    None => note,
-                });
+            // Recompute legacy row summaries after the optional AI metadata pass.
+            // Persistent mode keeps only aggregate store data and does not build
+            // an unbounded row-analysis vector.
+            if handle.is_persistent_only() {
+                table_result.row_analysis.clear();
+            } else {
+                row_analysis::refresh(&mut table_result);
             }
-            rows_total += table_result.rows_scanned;
-            findings_total += table_result.findings.len() + table_result.meta_risks.len();
+            if let Some(aggregator) = &aggregator {
+                if let Err(error) = aggregator
+                    .persist_table(&table_result, table_result.checkpoint.clone())
+                    .await
+                {
+                    let message = format!(
+                        "{}.{}: persistent result write failed — {error:#}",
+                        t.schema, t.name
+                    );
+                    persistence_notes.push(message.clone());
+                    table_result.failed = true;
+                    table_result.error = Some(message);
+                }
+            }
+            tables_done += 1;
+            any_cancelled |= table_result.cancelled;
+            if !table_result.failed && !table_result.cancelled {
+                succeeded += 1;
+            }
+            let analyzed = if table_result.stats.rows_analyzed == 0 {
+                table_result.rows_scanned
+            } else {
+                table_result.stats.rows_analyzed
+            };
+            let detected = table_result
+                .stats
+                .findings_count
+                .max(table_result.findings.len());
+            totals.rows_fetched += table_result.stats.rows_fetched;
+            totals.rows_sampled += table_result.stats.rows_sampled;
+            totals.rows_analyzed += analyzed;
+            totals.rows_with_findings += table_result.stats.rows_with_findings;
+            totals.findings_count += detected;
+            // Legacy findings_total now represents all detections, not just
+            // details retained after the cap. Stored details remain in findings[].
+            findings_total += detected + table_result.meta_risks.len();
+            stored_details_total += table_result.findings.len();
+            if table_result.failed {
+                tables_failed += 1;
+            }
             {
                 let mut p = handle.inner.progress.lock().expect("progress lock");
                 p.tables_done = i + 1;
-                p.rows_scanned = rows_total;
+                p.tables_failed = tables_failed;
+                p.rows_scanned = totals.rows_analyzed;
                 p.findings_total = findings_total;
-                p.rows_in_table = table_result.rows_scanned;
+                p.stats = totals.clone();
+                p.rows_in_table = analyzed;
             }
-            results.push(table_result);
+            if !handle.is_persistent_only() {
+                results.push(table_result);
+            }
         }
 
-        let status = if handle.is_cancelled() {
+        let was_cancelled = handle.is_cancelled() || any_cancelled;
+        let status = if was_cancelled {
             ScanStatus::Cancelled
+        } else if tables_failed > 0 || !selection_errors.is_empty() {
+            if succeeded > 0 || tables_done > tables_failed {
+                ScanStatus::Partial
+            } else {
+                ScanStatus::Failed
+            }
         } else {
             ScanStatus::Done
         };
-        let summary = ScanSummary {
+        let mut summary = ScanSummary {
             run_id,
             connection_label: ctx.connection_label(),
             mode: opts.mode,
@@ -390,21 +586,38 @@ impl ScanHandle {
                 chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             ),
             tables_total: total,
-            tables_done: results.len(),
-            rows_scanned: rows_total,
+            tables_done,
+            tables_failed,
+            rows_scanned: totals.rows_analyzed,
             findings_total,
+            stats: totals.clone(),
+            selection_errors,
             duration_ms: start.elapsed().as_millis() as u64,
             ai_review_applied,
             ai_notes,
+            persistence_notes,
         };
+        if let Some(store) = store {
+            if let Err(error) = store.finish_run(&summary).await {
+                summary
+                    .persistence_notes
+                    .push(format!("result store finalization failed: {error:#}"));
+                let _ = store.finish_run(&summary).await;
+            }
+        }
+        let persistent = handle.is_persistent_only();
         let result = ScanResult {
             summary,
-            tables: results,
+            tables: if persistent { Vec::new() } else { results },
         };
-        *handle.inner.result.lock().expect("result lock") = Some(result.clone());
+        if !persistent {
+            *handle.inner.result.lock().expect("result lock") = Some(result.clone());
+        }
         {
             let mut p = handle.inner.progress.lock().expect("progress lock");
             p.status = result.summary.status;
+            p.tables_failed = result.summary.tables_failed;
+            p.stats = result.summary.stats.clone();
             p.message = format!("완료: {}개 findings", result.summary.findings_total);
         }
         result
@@ -434,8 +647,11 @@ async fn maybe_ai_review(
     ctx: &ScanContext,
     r: &ScanTableResult,
 ) -> anyhow::Result<Option<(Vec<LocatedFinding>, Vec<String>)>> {
-    // Offline, metadata-driven second pass. It never reads raw PII — it only
-    // uses column metadata (name/type/comment) to confirm or keep rule verdicts.
+    if !ctx.ai.status().enabled {
+        return Ok(None);
+    }
+    // The review pass never sends raw PII. It uses masked values plus sanitized
+    // column metadata; the rule engine remains authoritative.
     let cols = crate::db::metadata::list_columns(ctx.kind, &ctx.pool, &r.schema, &r.table)
         .await
         .context("failed to load column metadata for AI review")?;
@@ -444,29 +660,58 @@ async fn maybe_ai_review(
         .map(|c| crate::ai::heuristic::ColumnMeta {
             name: c.name.clone(),
             data_type: c.data_type.clone(),
-            comment: c.comment.clone(),
+            comment: c.comment.as_deref().map(|comment| {
+                crate::privacy::sanitize_comment(comment, crate::privacy::MAX_COMMENT_CHARS)
+            }),
         })
         .collect();
 
-    let items: Vec<crate::ai::JudgeItem> = r
+    let mut items: Vec<crate::ai::JudgeItem> = r
         .findings
         .iter()
         .enumerate()
-        .map(|(i, f)| crate::ai::JudgeItem {
-            id: i as u64,
-            column: f.column.clone(),
-            masked_value: f.masked_preview.clone(),
-            candidates: vec![f.finding.pii_type],
-            context_note: String::new(),
+        .map(|(i, f)| {
+            let context_note = meta
+                .iter()
+                .find(|c| c.name.eq_ignore_ascii_case(&f.column))
+                .map(|c| {
+                    format!(
+                        "table: {}.{}, column type: {}, comment: {}",
+                        r.schema,
+                        r.table,
+                        c.data_type,
+                        c.comment.as_deref().unwrap_or("(none)")
+                    )
+                })
+                .unwrap_or_default();
+            crate::ai::JudgeItem {
+                id: i as u64,
+                column: f.column.clone(),
+                masked_value: f.masked_preview.clone(),
+                candidates: vec![f.finding.pii_type],
+                context_note,
+            }
         })
         .collect();
     if items.is_empty() {
         return Ok(None);
     }
+    // Zero means unlimited; otherwise bound external requests per run.
+    if ctx.ai.external_backend().is_some() {
+        let max = ctx.ai.max_reviews_per_run();
+        if max > 0 && items.len() > max {
+            items.truncate(max);
+        }
+    }
 
-    let outcomes = crate::ai::heuristic::judge(&items, &meta);
+    let outcomes = ctx.ai.review_cells(&items, &meta).await?;
     let mut confirmed = 0usize;
     let mut kept = 0usize;
+    let detail_tag = ctx
+        .ai
+        .external_backend()
+        .map(|backend| format!("+ai_{}", backend.as_str()))
+        .unwrap_or_else(|| "+ai_meta".to_string());
     let updated: Vec<LocatedFinding> = r
         .findings
         .iter()
@@ -477,7 +722,7 @@ async fn maybe_ai_review(
                 Some(o) if o.chosen.is_some() => {
                     confirmed += 1;
                     f.finding.confidence = f.finding.confidence.max(o.confidence);
-                    f.finding.detail = format!("{} +ai_meta", f.finding.detail);
+                    f.finding.detail = format!("{} {detail_tag}", f.finding.detail);
                     f.ai_verdict = Some("confirmed".into());
                 }
                 _ => {
@@ -489,8 +734,13 @@ async fn maybe_ai_review(
         })
         .collect();
 
+    let backend = ctx
+        .ai
+        .external_backend()
+        .map(|backend| backend.as_str())
+        .unwrap_or("heuristic");
     let notes = vec![format!(
-        "AI(heuristic) 2차 판정: {}건 확인 / {}건 규칙 유지",
+        "AI({backend}) 2차 판정: {}건 확인 / {}건 규칙 유지",
         confirmed, kept
     )];
     Ok(Some((updated, notes)))
@@ -500,6 +750,16 @@ async fn maybe_ai_review(
 /// Returns the handle immediately; poll [`ScanHandle::progress`] /
 /// [`ScanHandle::result`] for state.
 pub fn start_scan(ctx: Arc<ScanContext>) -> ScanHandle {
+    start_scan_inner(ctx, false)
+}
+
+/// Start the P1 persistent path. The legacy full result vector and raw export
+/// records are not retained; query the sidecar through `persistent_store()`.
+pub fn start_persistent_scan(ctx: Arc<ScanContext>) -> ScanHandle {
+    start_scan_inner(ctx, true)
+}
+
+fn start_scan_inner(ctx: Arc<ScanContext>, persistent_only: bool) -> ScanHandle {
     let handle = ScanHandle {
         inner: Arc::new(ScanInner {
             progress: Mutex::new(ScanProgress {
@@ -510,6 +770,8 @@ pub fn start_scan(ctx: Arc<ScanContext>) -> ScanHandle {
             cancel: AtomicBool::new(false),
             result: Mutex::new(None),
             raw_records: Mutex::new(Vec::new()),
+            store: Mutex::new(None),
+            persistent_only: AtomicBool::new(persistent_only),
         }),
     };
     let h = handle.clone();
@@ -533,7 +795,10 @@ impl ScanHandle {
         loop {
             let p = self.progress();
             match p.status {
-                ScanStatus::Done | ScanStatus::Failed | ScanStatus::Cancelled => {
+                ScanStatus::Done
+                | ScanStatus::Partial
+                | ScanStatus::Failed
+                | ScanStatus::Cancelled => {
                     if let Some(r) = self.result() {
                         return r;
                     }

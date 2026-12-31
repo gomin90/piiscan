@@ -30,35 +30,74 @@
 ### 탐지 2계층
 
 1. **규칙 엔진 (권위 있음, 완전 오프라인)** — 체크섬 기반 규칙으로 주민등록번호, 사업자등록번호, 계좌번호(Luhn), 카드번호, 전화번호, 이메일, 주소, 여권, 운전면허, IP/MAC/UUID, AWS 키 등을 판정하고, 컬럼명 힌트를 함께 사용한다.
-2. **메타데이터 2차 검토 (선택)** — 스캔 결과의 검출 항목을 컬럼 메타데이터와 후보 PII 타입으로 다시 확인한다. 결정론적 휴리스틱이며 원본 셀 값이나 다운로드한 모델을 사용하지 않는다. GGUF/ONNX 추론 런타임은 현재 버전에 포함되지 않았다.
+2. **2차 검토 (선택)** — 기본값은 컬럼 메타데이터와 후보 PII 타입을 사용하는 결정론적 휴리스틱이다. 설정에서 TypeSafe Jev 또는 BYO LLM을 선택하면 각각 네이티브 System One Choice API 또는 OpenAI 호환 HTTP completions API를 사용한다. 자체 GGUF/ONNX 추론 runtime은 만들지 않는다.
 
 ### 프라이버시 원칙
 
 1. 기본 결과 DTO, HTML 보고서, 마스킹 CSV(`csv_masked`)에는 마스킹 프리뷰와 솔트 fingerprint를 사용하고, row key는 원값 대신 fingerprint로 저장/전송한다. DB 코멘트는 redaction과 길이 제한 후 표시한다.
-2. 2차 검토는 원본 셀 값을 전달하지 않고 컬럼 메타데이터와 후보 PII 타입으로 결정론적 휴리스틱을 실행한다. 다운로드한 모델로 추론하지 않는다.
-3. 현재 버전은 모델 추론을 제공하지 않는다. 모델 파일은 다운로드·관리와 SHA-256 기록·검증을 지원한다. `PIISCAN_HOME`으로 포터블 모드도 사용할 수 있다.
+2. 2차 검토는 원본 셀 값을 전달하지 않는다. 외부 판정 API에는 마스킹 값과 정제된 컬럼 메타데이터만 전송하며, API 키는 설정 파일에 저장하지 않고 Jev는 `TYPESAFE_API_KEY`, BYO는 `PIISCAN_LLM_API_KEY`, Anthropic는 `ANTHROPIC_API_KEY`, Alibaba는 `DASHSCOPE_API_KEY` 환경 변수로만 읽는다.
+3. 로컬 GGUF/ONNX 파일 추론 runtime은 제공하지 않는다. 모델 파일은 다운로드·관리와 SHA-256 기록·검증을 지원하며, Jev·BYO·Anthropic·Alibaba는 별도 HTTP API에 연결한다. `PIISCAN_HOME`으로 포터블 모드도 사용할 수 있다.
 4. GUI와 CLI는 현재 OS keychain을 사용하지 않으며, 커넥션 비밀번호는 `connections.json`에 평문으로 저장된다. 화면에는 비밀번호를 제외한 요약을 표시하고, CLI의 `--json` 출력도 비밀번호를 제외한다.
 5. HTML 보고서와 마스킹 CSV는 원본 PII/PK를 포함하지 않는다. **원본 PII·PK CSV(`csv`)는 사용자가 명시적으로 요청할 때만** 별도 생성된다. GUI는 저장 대화상자로 경로를 선택하며, 파일은 기존 파일을 덮어쓰지 않고 생성한다. Unix에서는 0600 권한으로 작성한다. `destination`이 없는 기존 IPC 클라이언트는 `runs/` 폴백을 사용할 수 있다.
 
 
-*Two scan modes (full streaming scan vs. metadata-only), an authoritative offline rule engine plus an optional deterministic metadata second pass. Default results and masked exports use masked previews and fingerprints; an explicit raw PII CSV export is separate. Model inference is not included in this version.*
+*Two scan modes (full streaming scan vs. metadata-only), an authoritative offline rule engine plus optional metadata, TypeSafe Jev, BYO, Anthropic Messages API, or Alibaba OpenAI-compatible review. Default results and masked exports use masked previews and fingerprints; an explicit raw PII CSV export is separate. Local GGUF/ONNX inference is not included; external providers use their documented HTTP APIs.*
+
+### AI 2차 검토 연결 (Jev / BYO / Anthropic / Alibaba)
+
+설정 화면에서 백엔드, API root/endpoint, 모델 ID를 지정하고 스캔 화면에서 **AI 2차 검토**를 켜면 된다.
+
+**Jev (TypeSafe System One)** — [공식 소개](https://docs.typesafe.ai/introduction)와 [API 명세](https://docs.typesafe.ai/api)를 따른다. 일반 챗 completions API가 아니라 `POST https://api.typesafe.ai/v1/systemone`을 호출한다.
+
+- 기본 API root: `https://api.typesafe.ai`; 기본 모델 alias: `jev-latest`.
+- `Authorization: Bearer <TYPESAFE_API_KEY>`로 인증한다.
+- 요청 본문은 `state`, `model`, `questions`이며, 판정 질문은 `type: "choice"`, `instructions`, `criteria` 형태의 Choice이다.
+- 응답의 `answers[id].choice`, `confidence`, `probabilities`를 사용한다.
+- `TYPESAFE_BASE_URL`, `TYPESAFE_DEFAULT_MODEL`, `TYPESAFE_API_KEY`로 override할 수 있다. 기존 `PIISCAN_LLM_*` 값도 호환 override로 허용한다.
+
+**BYO LLM** — 직접 서빙 중인 엔진이나 구독한 LLM API를 연결한다. 서버가 OpenAI 호환 completions 규격을 제공해야 한다.
+
+- `http://host:port` → `http://host:port/v1/chat/completions`
+- `http://host:port/v1` → `http://host:port/v1/chat/completions`
+- 전체 `/v1/chat/completions` URL도 허용한다.
+- `PIISCAN_LLM_BASE_URL`, `PIISCAN_LLM_MODEL`, 선택적인 `PIISCAN_LLM_API_KEY`를 사용한다.
+
+**Anthropic Claude Opus/Sonnet** — [Messages API](https://platform.claude.com/docs/en/api/messages)와 [인증 규격](https://platform.claude.com/docs/en/manage-claude/authentication)을 따른다. LLM-as-a-Judge는 별도의 평가 엔드포인트가 아니라 Messages API에 판정 프롬프트를 전달하는 방식이다.
+
+- 기본 API root: `https://api.anthropic.com`; 전체 `/v1/messages` URL도 허용한다.
+- `ANTHROPIC_API_KEY`를 사용하며 `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_API_VERSION`으로 override할 수 있다. API 버전 기본값은 공식 문서의 `2026-10-21`이다.
+- 모델 ID는 설정에서 Opus/Sonnet 중 원하는 것을 지정한다.
+
+**Alibaba Qwen3.8-Max** — [Model Studio OpenAI 호환 API](https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope)를 따른다. Workspace/리전별 Base URL을 콘솔에서 발급받아 설정한다.
+
+- 예: `https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1` → `/chat/completions` 추가.
+- `DASHSCOPE_API_KEY` Bearer 인증을 사용하며, 같은 리전의 API 키가 필요하다. 모델은 기본적으로 `qwen3.8-max`이다.
+- Pass/Fail·수치 평가는 별도 [Model Evaluation 작업](https://www.alibabacloud.com/help/en/model-studio/model-evaluation-overview)이며, 현재 스캔의 셀 판정과 혼동하지 않는다.
+
+**안전성·평가 서비스 구분:** [업체별 연결 참고](docs/ai-providers.md)에는 AWS Bedrock Evaluations, Meta Llama Guard 4, Alibaba Qwen3Guard, Mistral Moderation 2603, Azure AI Content Safety의 공식 연결 방법과 적용 범위를 정리했다. 이들 중 PII 범주 판정 API가 아닌 서비스는 판정 백엔드로 선택하지 않는다.
+
+API 키와 URL의 사용자 정보·쿼리는 settings.json에 저장하지 않는다. 외부 서버 응답은 스캔 결과나 HTML 보고서에 그대로 기록하지 않으며, 규칙 판정은 권위 있게 유지한다.
+
+### HTML 보고서와 폰트
+
+결과 화면의 **HTML 보고서 열기**는 저장 다이얼로그 없이 `runs/piiscan-report-*.html`을 0600 권한으로 만들고 OS 기본 브라우저로 연다. **HTML 보고서 저장**은 기존과 같이 사용자 선택 경로에 저장한다. UI와 독립 HTML 보고서 모두 [서울알림체](https://noonnu.cc/font_page/1604)의 Medium/Bold/ExtraBold/Heavy를 jsDelivr CDN `@font-face`로 적용한다(네트워크가 없어도 시스템 폰트로 fallback).
 
 ---
 
 ## 추천 모델 카탈로그
 
-앱 내에 내장된 카탈로그이며, Hugging Face 존재가 확인된 모델이다. 현재 버전은 카탈로그 표시와 다운로드·SHA-256 기록·검증을 제공하며, 다운로드한 모델로 추론하지 않는다. GUI의 참고용 RoBERTa 항목은 ONNX 변환이 필요해 다운로드 버튼이 비활성화된다.
+앱 내에 내장된 카탈로그이며, Hugging Face 존재가 확인된 모델이다. 현재 버전은 카탈로그 표시와 다운로드·SHA-256 기록·검증을 제공하며, 다운로드한 GGUF/ONNX 파일의 로컬 추론은 지원하지 않는다. 외부 LLM은 Jev·BYO·Anthropic·Alibaba의 별도 HTTP API 설정으로 사용한다. GUI의 참고용 RoBERTa 항목은 ONNX 변환이 필요해 다운로드 버튼이 비활성화된다.
 
 | 모델 | 용도 | 포맷 | 라이선스 |
 |------|------|------|----------|
-| Qwen2.5-0.5B-Instruct Q4_K_M | 향후 판정 LLM 파일 (현재 추론 미지원) | GGUF | Apache-2.0 |
-| Qwen2.5-1.5B-Instruct Q4_K_M | 향후 고품질 판정 LLM 파일 (현재 추론 미지원) | GGUF | Apache-2.0 |
-| Gemma-3-1B-Instruct Q4_K_M | 향후 판정 LLM 대안 (현재 추론 미지원) | GGUF | Gemma license |
-| Korean NER (Electra, ONNX) | 향후 한국어 NER 보조 (현재 추론 미지원) | ONNX | Apache-2.0 |
-| Multilingual NER (DistilBERT, ONNX) | 향후 다국어 NER 보조 (현재 추론 미지원) | ONNX | 저장소 라이선스 참고 |
+| Qwen2.5-0.5B-Instruct Q4_K_M | 로컬 파일 추론 미지원 · 외부 HTTP LLM 사용 가능 | GGUF | Apache-2.0 |
+| Qwen2.5-1.5B-Instruct Q4_K_M | 로컬 파일 추론 미지원 · 외부 HTTP LLM 사용 가능 | GGUF | Apache-2.0 |
+| Gemma-3-1B-Instruct Q4_K_M | 로컬 파일 추론 미지원 · 외부 HTTP LLM 사용 가능 | GGUF | Gemma license |
+| Korean NER (Electra, ONNX) | 로컬 파일 추론 미지원 | ONNX | Apache-2.0 |
+| Multilingual NER (DistilBERT, ONNX) | 로컬 파일 추론 미지원 | ONNX | 저장소 라이선스 참고 |
 | Korean PII-NER (RoBERTa, KLUE finetune) | 참고 전용 — ONNX 변환 필요 | PyTorch Safetensors | CC-BY-SA-4.0 |
 
-*Built-in catalog of HF-verified model files. Catalog download and SHA-256 recording/verification are available, but model inference is not included; the reference RoBERTa entry requires ONNX conversion.*
+*Built-in catalog of HF-verified model files. Download and SHA-256 verification are available, but local GGUF/ONNX inference is not included; Jev, BYO, Anthropic and Alibaba use separate external HTTP APIs. The reference RoBERTa entry requires ONNX conversion.*
 
 ---
 
@@ -82,7 +121,7 @@
 │        (키셋 페이지네이션, 설정 가능 배치)   │
 │      Function B: 메타데이터만 분석           │
 │    → 규칙 엔진 (체크섬/컬럼 힌트, 오프라인)  │
-│    → [선택] 메타데이터 2차 검토               │
+│    → [선택] 메타데이터 / Jev / BYO / Claude / Qwen 2차 검토 │
 │    → 결과 (마스킹 값 + fingerprint JSON)     │
 └──────────────────┬───────────────────────────┘
                    │
@@ -145,14 +184,14 @@ OS별 data dir(Linux: `~/.local/share/piiscan`, macOS: `~/Library/Application Su
 piiscan/
 ├── models/            다운로드한 모델 파일
 ├── models.json        설치 모델 매니페스트 (SHA-256 등)
-├── runs/              스캔 결과 JSON 영속화 미지원
+├── runs/              마스킹 HTML 보고서 (브라우저로 즉시 열람)
 ├── logs/              로그 디렉터리 (파일 로거 미구현)
 ├── connections.json   커넥션 정보 (비밀번호는 평문 저장, 출력에는 제외)
 ├── settings.json      설정
 └── custom_rules.json  사용자 정의 규칙
 ```
 
-`runs/`와 `logs/`는 앱이 생성하는 디렉터리이며, 현재 스캔 결과 JSON 영속화는 지원하지 않습니다. GUI의 기본 내보내기는 저장 대화상자를 사용합니다.
+`runs/`와 `logs/`는 앱이 생성하는 디렉터리이며, 현재 스캔 결과 JSON 영속화는 지원하지 않습니다. HTML 보고서는 `runs/`에 생성해 바로 열 수 있고, GUI의 저장 내보내기는 저장 대화상자를 사용합니다.
 
 *Per-OS data dir (`~/.local/share/piiscan` on Linux, `~/Library/Application Support/piiscan` on macOS) holds model files, the model manifest, connections, settings, custom rules, and app-created run/log directories; scan-result JSON persistence and file logging are not currently implemented. `PIISCAN_HOME` enables portable mode.*
 
@@ -184,8 +223,8 @@ ui/         Svelte 5 + TypeScript + Vite 프론트엔드
 - 모델 카탈로그 + HF 검색/다운로드 + 검증
 - VS Code형 GUI 셸
 - 스캔 오케스트레이션
-- 메타데이터 기반 2차 검토 (모델 추론 아님)
-- HTML / 마스킹 CSV / 명시적 원본 PII CSV 내보내기
+- 메타데이터 휴리스틱 또는 Jev/BYO/Anthropic/Alibaba 외부 HTTP API 2차 검토
+- HTML 즉시 열람 / 저장 / 마스킹 CSV / 명시적 원본 PII CSV 내보내기
 
 ### 향후 기능 (M2/M3/M4)
 
@@ -193,7 +232,7 @@ ui/         Svelte 5 + TypeScript + Vite 프론트엔드
 - 커스텀 규칙 UI
 - 스캔 결과 JSON 영속화·이력
 
-*Current: DB connect/schema browsing, rule engine, streaming reader, model catalog + HF search/download/verification, VS Code–style GUI shell, scan orchestration, metadata second-pass review, and HTML/masked CSV/explicit raw PII CSV export. Future: GGUF/ONNX inference runtime integration, custom-rule UI, and scan-result JSON persistence/history.*
+*Current: DB connect/schema browsing, rule engine, streaming reader, model catalog + HF search/download/verification, VS Code–style GUI shell, scan orchestration, metadata or external HTTP LLM review, and immediate HTML viewing plus CSV export. Local GGUF/ONNX inference remains unimplemented; custom-rule UI and scan-result JSON persistence/history remain future work.*
 
 ---
 
@@ -204,12 +243,12 @@ ui/         Svelte 5 + TypeScript + Vite 프론트엔드
 | 입력 | CSV/TXT 파일 | DB 직접 연결 (PostgreSQL / MySQL / SQLite, sqlx) |
 | 인터페이스 | Streamlit/CLI 스크립트 | Tauri 2 + Svelte 5 VS Code형 GUI (기본), CLI는 보조 |
 | 언어 | Python | Rust 워크스페이스 (core/app/cli) |
-| 탐지 | 규칙 + Jev-Style 로컬 모델 | 규칙 엔진(권위, 오프라인) + 선택적 메타데이터 2차 검토(모델 추론 미포함) |
+| 탐지 | 규칙 + Jev-Style 로컬 모델 | 규칙 엔진(권위, 오프라인) + 메타데이터 휴리스틱 또는 Jev/BYO/Anthropic/Alibaba 외부 HTTP API 2차 검토 |
 | 스캔 | 파일 스트리밍 파싱 | Function A 키셋 페이지네이션 스트리밍 스캔 / Function B 메타데이터만 |
 | 모델 | 번들에 GGUF 모델 동봉(Git LFS, 2.5GB 번들) | 앱 내 카탈로그에서 HF 다운로드, 규칙 엔진만으로 완전 동작 |
-| 프라이버시 | 원본 미저장, HMAC 그룹핑 | 기본 결과·마스킹 내보내기는 마스킹 값 + fingerprint; 원본 PII/PK CSV는 명시적 요청 시 별도 내보내기. 규칙·메타데이터 검토는 로컬/오프라인, 모델 추론 미포함 |
+| 프라이버시 | 원본 미저장, HMAC 그룹핑 | 기본 결과·마스킹 내보내기는 마스킹 값 + fingerprint; 원본 PII/PK CSV는 명시적 요청 시 별도 내보내기. 외부 판정 API에는 마스킹 값과 정제된 메타데이터만 전송 |
 
-*Legacy analyzed exported CSV files in Python with bundled models; the rewrite scans live databases in Rust through a VS Code–style GUI and keeps the offline rule engine authoritative. The optional second pass is metadata-based in the current version; normal results and masked exports use masked previews and fingerprints, while raw PII CSV export is explicit and separate.*
+*Legacy analyzed exported CSV files in Python with bundled models; the rewrite scans live databases in Rust through a VS Code–style GUI and keeps the offline rule engine authoritative. The optional second pass uses metadata heuristics or an explicitly configured external HTTP LLM; normal results and masked exports use masked previews and fingerprints, while raw PII CSV export is explicit and separate.*
 
 ---
 

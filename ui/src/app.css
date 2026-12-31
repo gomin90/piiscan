@@ -1,3 +1,33 @@
+/* Seoul Alrim (서울알림체), source: https://noonnu.cc/font_page/1604 */
+@font-face {
+  font-family: 'SeoulAlrimTTF';
+  src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/2505-1@1.0/SeoulAlrimTTF-Medium.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'SeoulAlrimTTF';
+  src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/2505-1@1.0/SeoulAlrimTTF-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'SeoulAlrimTTF';
+  src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/2505-1@1.0/SeoulAlrimTTF-ExtraBold.woff2') format('woff2');
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'SeoulAlrimTTF';
+  src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/2505-1@1.0/SeoulAlrimTTF-Heavy.woff2') format('woff2');
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* piiscan theme — legacy base rules; the modern dashboard overrides are below. */
 :root {
   --bg: #1e1e1e;
@@ -378,8 +408,8 @@ a:hover { text-decoration: underline; }
   --warn: #a66a16;
   --ok: #287a4c;
   --mono: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
-  --sans: 'Avenir Next', 'Helvetica Neue', 'Noto Sans KR', sans-serif;
-  --display: 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
+  --sans: 'SeoulAlrimTTF', 'Avenir Next', 'Helvetica Neue', 'Noto Sans KR', sans-serif;
+  --display: 'SeoulAlrimTTF', 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
   --shadow: 0 12px 30px rgba(24, 50, 42, 0.06);
 }
 

@@ -52,6 +52,7 @@ export interface ColumnInfo {
 }
 
 export type ModelKind = 'ner_onnx' | 'judge_gguf';
+export type LlmBackend = 'none' | 'jevai' | 'byo' | 'anthropic' | 'alibaba';
 
 export interface CatalogModel {
   key: string;
@@ -108,6 +109,11 @@ export interface Settings {
   ai_cell_batch_size: number;
   active_judge_model?: string | null;
   active_ner_model?: string | null;
+  /** External review backend; omitted values use backend-specific defaults. */
+  llm_backend?: LlmBackend;
+  /** Provider API root or full endpoint URL (Messages/completions/System One). */
+  llm_base_url?: string;
+  llm_model?: string;
 }
 
 export interface AiStatus {
@@ -137,7 +143,7 @@ export interface ReleaseStatus {
 
 export type ScanMode = 'meta_only' | 'full';
 
-export type ScanStatus = 'pending' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
+export type ScanStatus = 'pending' | 'running' | 'paused' | 'done' | 'partial' | 'failed' | 'cancelled';
 
 export interface ScanOptions {
   mode: ScanMode;
@@ -152,14 +158,24 @@ export interface ScanOptions {
   include_clean: boolean;
 }
 
+export interface ScanStats {
+  rows_fetched: number;
+  rows_sampled: number;
+  rows_analyzed: number;
+  rows_with_findings: number;
+  findings_count: number;
+}
+
 export interface ScanProgress {
   run_id: string;
   status: ScanStatus;
   current_table: string | null;
   tables_total: number;
   tables_done: number;
+  tables_failed?: number;
   rows_scanned: number;
   findings_total: number;
+  stats?: ScanStats;
   rows_in_table: number;
   message: string;
 }
@@ -221,11 +237,14 @@ export interface ScanSummary {
   finished_at: string | null;
   tables_total: number;
   tables_done: number;
+  tables_failed?: number;
   rows_scanned: number;
   findings_total: number;
+  stats?: ScanStats;
   duration_ms: number;
   ai_review_applied: boolean;
   ai_notes: string[];
+  persistence_notes?: string[];
 }
 
 export interface ScanTableResult {
@@ -242,9 +261,167 @@ export interface ScanTableResult {
   /** Present for full scans; optional for compatibility with older payloads. */
   row_analysis?: RowAnalysis[];
   sensitive_review_required?: boolean;
+  failed?: boolean;
+  cancelled?: boolean;
+  stats?: ScanStats;
+  cursor_strategy?: string;
+  resume_supported?: boolean;
+  pagination_note?: string | null;
 }
 
 export interface ScanResult {
   summary: ScanSummary;
   tables: ScanTableResult[];
+}
+
+/** A result tab backed by the persistent store instead of a full IPC payload. */
+export interface PersistentResultRef {
+  runId: string;
+}
+
+// ---- P2 streaming export API ----
+export type ExportFormat = 'html' | 'csv' | 'csv_masked' | 'jsonl';
+
+export interface ExportJobStatus {
+  run_id: string;
+  format: string;
+  status: 'running' | 'cancelling' | 'done' | 'failed' | 'cancelled';
+  records_written: number;
+  bytes_written: number;
+  cancelled: boolean;
+}
+
+// ---- P1 planner and persistent paged result API ----
+export type ScanStrategy = 'full' | 'sample' | 'partition' | 'chunked' | 'incremental' | 'metadata';
+
+export interface Page<T> {
+  items: T[];
+  has_more: boolean;
+  next_offset: number | null;
+}
+
+export interface ResultSort {
+  column: string;
+  descending: boolean;
+}
+
+export interface PreflightColumn {
+  name: string;
+  data_type: string;
+  is_primary_key: boolean;
+  is_nullable: boolean;
+  is_binary: boolean;
+  excluded: boolean;
+}
+
+export interface TablePreflight {
+  table_id: string;
+  schema: string;
+  table: string;
+  kind: string;
+  columns: PreflightColumn[];
+  indexes: number;
+  partitioned: boolean;
+  estimated_rows: number | null;
+  estimated_bytes: number | null;
+  estimate_source: string;
+  change_column: string | null;
+}
+
+export interface ScanPlan {
+  scan_id: string;
+  table_id: string;
+  schema: string;
+  table: string;
+  strategy: ScanStrategy;
+  reason: string;
+  risks: string[];
+  estimated_rows: number | null;
+  estimated_bytes: number | null;
+  estimate_source: string;
+  cursor_strategy: string;
+  sampling_rate: number;
+  resume_supported: boolean;
+  partitioned: boolean;
+  incremental_supported: boolean;
+  preflight: TablePreflight;
+}
+
+export interface PlanReport {
+  plans: ScanPlan[];
+  errors: string[];
+}
+
+export interface StoredScanRun {
+  summary: ScanSummary;
+  database_info: string;
+  scan_options: ScanOptions;
+  rule_version: string;
+  coverage: ScanStats;
+}
+
+export interface TableSummaryRecord {
+  scan_id: string;
+  table_id: string;
+  schema: string;
+  table: string;
+  status: string;
+  rows_fetched: number;
+  rows_sampled: number;
+  rows_analyzed: number;
+  total_findings: number;
+  affected_rows: number;
+  risk_summary: string;
+  error: string | null;
+  checkpoint: string | null;
+}
+
+export interface ColumnSummaryRecord {
+  scan_id: string;
+  table_id: string;
+  column_id: string;
+  pii_type: string;
+  findings_count: number;
+  affected_rows: number;
+  confidence: number;
+  risk_level: string;
+  data_type?: string;
+}
+
+export interface FindingSampleRecord {
+  id: number;
+  scan_id: string;
+  table_id: string;
+  column_id: string;
+  pii_type: string;
+  masked_value: string;
+  fingerprint: string;
+  evidence: string;
+  row_no: number;
+  row_key: string;
+  confidence: number;
+  created_at: string;
+  schema?: string;
+  table?: string;
+  data_type?: string;
+}
+
+export interface ScanErrorRecord {
+  id: number;
+  scan_id: string;
+  table_id: string;
+  error_type: string;
+  error_message: string;
+  occurred_at: string;
+}
+
+export interface TableProgressRecord {
+  scan_id: string;
+  table_id: string;
+  rows_fetched: number;
+  rows_sampled: number;
+  rows_analyzed: number;
+  last_cursor: string | null;
+  status: string;
+  updated_at: string;
 }

@@ -11,6 +11,7 @@ const form = $state({
   batch_size: DEFAULT_SCAN_OPTIONS.batch_size,
   max_rows: DEFAULT_SCAN_OPTIONS.max_rows,
   sample_rate: DEFAULT_SCAN_OPTIONS.sample_rate,
+  ai_review: DEFAULT_SCAN_OPTIONS.ai_review,
 });
 
 const p = $derived(store.progress);
@@ -31,6 +32,7 @@ const pct = $derived(p && p.tables_total > 0 ? (p.tables_done / p.tables_total) 
 function statusTone(status: string | undefined): 'dim' | 'accent' | 'ok' | 'warn' | 'error' {
   switch (status) {
     case 'done': return 'ok';
+    case 'partial': return 'warn';
     case 'running': return 'accent';
     case 'failed': return 'error';
     case 'cancelled':
@@ -40,8 +42,7 @@ function statusTone(status: string | undefined): 'dim' | 'accent' | 'ok' | 'warn
 }
 
 function start(): void {
-  // Model/AI review is hidden for now; scans always use the offline rule engine.
-  void store.startScan({ ...form, ai_review: false });
+  void store.startScan({ ...form });
 }
 </script>
 
@@ -107,6 +108,13 @@ function start(): void {
           <input class="input" type="number" min="0" max="1" step="0.1" value={form.sample_rate}
             oninput={(e) => (form.sample_rate = Number(e.currentTarget.value))} />
         </label>
+        <label class="inline review-option">
+          <input type="checkbox" checked={form.ai_review}
+            onchange={(e) => (form.ai_review = e.currentTarget.checked)} />
+          <span>{t(store.lang, 'ai_review_label')}
+            <span class="dim">{t(store.lang, 'ai_review_hint')}</span>
+          </span>
+        </label>
       </div>
     </div>
   </section>
@@ -138,8 +146,15 @@ function start(): void {
     </div>
     <ProgressBar value={pct} label={`${p.tables_done}/${p.tables_total} ${t(store.lang, 'tables')}`} />
     <div class="progress-stats">
-      <span><strong>{p.rows_scanned}</strong>{t(store.lang, 'rows_scanned')}</span>
+      {#if p.stats}
+        <span><strong>{p.stats.rows_fetched}</strong>{t(store.lang, 'rows_fetched')}</span>
+        <span><strong>{p.stats.rows_sampled}</strong>{t(store.lang, 'rows_sampled')}</span>
+        <span><strong>{p.stats.rows_analyzed}</strong>{t(store.lang, 'rows_analyzed')}</span>
+      {:else}
+        <span><strong>{p.rows_scanned}</strong>{t(store.lang, 'rows_scanned')}</span>
+      {/if}
       <span><strong>{p.findings_total}</strong>{t(store.lang, 'hits')}</span>
+      {#if p.tables_failed && p.tables_failed > 0}<span><strong>{p.tables_failed}</strong>{t(store.lang, 'tables_failed')}</span>{/if}
       {#if p.rows_in_table > 0}<span><strong>{p.rows_in_table}</strong>{t(store.lang, 'table_rows')}</span>{/if}
     </div>
     <div class="run-id mono">{p.run_id}</div>

@@ -135,7 +135,7 @@ cargo check -p piiscan-app 2>&1 | tail -5        # 앱 크레이트 import도 �
 ---
 ## REVISED (2026-12-21, 코디네이터) — 이 사양은 채택되지 않음
 `crates/core/src/scan/`에 이미 더 풍부한 구현이 존재하며 **그것이 정준(canonical) API**로 채택되었다:
-- `ScanMode { MetaOnly, Full }` (serde: "meta_only"|"full"), `ScanStatus { Pending, Running, Paused, Done, Failed, Cancelled }`
+- `ScanMode { MetaOnly, Full }` (serde: "meta_only"|"full"), `ScanStatus { Pending, Running, Paused, Done, Partial, Failed, Cancelled }`
 - `ScanOptions { mode, tables: Vec<String>("schema.table" allowlist), batch_size, max_rows, sample_rate, ai_review, include_clean }`
 - `ScanProgress { run_id, status, current_table, tables_total, tables_done, rows_scanned, findings_total, rows_in_table, message }`
 - `ScanResult { summary: ScanSummary, tables: Vec<ScanTableResult> }`, `ScanTableResult { schema, table, rows_scanned, columns_scanned, findings: Vec<LocatedFinding>, meta_risks: Vec<MetaRisk>, error, duration_ms, row_analysis: Vec<RowAnalysis>, sensitive_review_required: bool }`. `LocatedFinding` additionally carries `pk_columns` and masked `pk_previews`; raw PK/cell values are never serialized. `report::{render_html, render_csv}` exports only these masked result fields. `report::render_csv_raw` is a separate explicit export path backed by `ScanHandle::raw_export_records()`; raw records are capped with findings and are never sent through `scan_result` IPC. Row analysis uses only row number, salted row-key fingerprint, and PII types; it never needs raw cell values. Sensitive/biometric/medical/criminal/genetic/sexual-life/belief/labor-union detectors are metadata-hint review-grade findings, not claims of free-text semantic classification.
