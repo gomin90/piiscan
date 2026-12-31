@@ -441,6 +441,16 @@ async fn p1_persistent_handle_uses_store_instead_of_legacy_result() {
         .await
         .expect("persistent samples");
     assert_eq!(samples.items.len(), 3);
+    let compatibility = store
+        .compatibility_result(&progress.run_id)
+        .await
+        .expect("persistent compatibility snapshot")
+        .expect("persistent compatibility result");
+    assert_eq!(compatibility.summary.run_id, progress.run_id);
+    assert_eq!(compatibility.tables.len(), 1);
+    assert_eq!(compatibility.tables[0].findings.len(), 3);
+    let serialized = serde_json::to_string(&compatibility).expect("serialize compatibility");
+    assert!(!serialized.contains("persistent1@example.com"));
     let bytes = std::fs::read(store.path()).expect("read persistent sidecar");
     let text = String::from_utf8_lossy(&bytes);
     assert!(!text.contains("persistent1@example.com"));

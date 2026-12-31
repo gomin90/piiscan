@@ -15,6 +15,8 @@ const form = $state({
 });
 
 const p = $derived(store.progress);
+const planReport = $derived(store.scanPlanReport);
+const canStart = $derived(store.canStartScan({ ...form }));
 
 // sync scan-option defaults with the persisted settings once (UX review:
 // 5000-vs-1000 batch default mismatch between Scan and Settings views)
@@ -41,8 +43,17 @@ function statusTone(status: string | undefined): 'dim' | 'accent' | 'ok' | 'warn
   }
 }
 
+function preview(): void {
+  void store.previewScan({ ...form });
+}
+
 function start(): void {
+  if (!canStart) return;
   void store.startScan({ ...form });
+}
+
+function formatNumber(value: number | null): string {
+  return value === null ? '—' : value.toLocaleString(store.lang === 'ko' ? 'ko-KR' : 'en-US');
 }
 </script>
 
@@ -124,9 +135,17 @@ function start(): void {
     <div class="section-kicker">{t(store.lang, 'local_run')}</div>
     <h3>{t(store.lang, 'privacy_first')}</h3>
     <p>{t(store.lang, 'privacy_description')}</p>
+    <p class="plan-required-hint">{t(store.lang, 'plan_required_hint')}</p>
     <div class="run-actions">
-      <button class="btn btn-primary" disabled={store.scanning} onclick={start}>
-        <Icon name="play" size={14} /> {t(store.lang, 'start_scan')}
+      <button
+        class="btn"
+        disabled={store.scanning || store.scanStartPending || store.scanPlanPending}
+        onclick={preview}
+      >
+        <Icon name="search" size={14} /> {t(store.lang, 'preview_scan')}
+      </button>
+      <button class="btn btn-primary" disabled={!canStart} onclick={start}>
+        <Icon name="play" size={14} /> {t(store.lang, 'approve_start_scan')}
       </button>
       <button class="btn btn-danger" disabled={!store.scanning} onclick={() => void store.cancelScan()}>
         <Icon name="stop" size={14} /> {t(store.lang, 'stop_scan')}
@@ -134,6 +153,101 @@ function start(): void {
     </div>
   </aside>
 </div>
+
+{#if store.scanPlanPending}
+  <section class="card plan-card plan-loading" aria-live="polite">
+    <span class="loading-dot"></span>
+    <span class="dim">{t(store.lang, 'planning')}</span>
+  </section>
+{/if}
+
+{#if store.scanPlanError && !planReport}
+  <div class="error-box plan-error" role="alert">{store.scanPlanError}</div>
+{/if}
+
+{#if planReport}
+  <section class="card plan-card">
+    <div class="card-heading">
+      <div>
+        <div class="section-kicker">{t(store.lang, 'metadata_only')}</div>
+        <h3>{t(store.lang, 'pre_scan_plan')}</h3>
+      </div>
+      <Badge
+        text={planReport.errors.length === 0 && planReport.plans.length > 0 ? t(store.lang, 'plan_ready') : t(store.lang, 'plan_failed')}
+        tone={planReport.errors.length === 0 && planReport.plans.length > 0 ? 'ok' : 'error'}
+      />
+    </div>
+    <p class="plan-note">{t(store.lang, 'plan_metadata_note')}</p>
+
+    {#if planReport.errors.length > 0}
+      <div class="error-box" role="alert">
+        <strong>{t(store.lang, 'plan_errors')}</strong>
+        <ul class="plan-error-list">
+          {#each planReport.errors as error}<li>{error}</li>{/each}
+        </ul>
+      </div>
+    {/if}
+    {#if planReport.plans.length === 0}
+      <p class="warn-box">{t(store.lang, 'plan_empty')}</p>
+    {/if}
+
+    <div class="plan-table-wrap">
+      <table class="plan-table">
+        <thead>
+          <tr>
+            <th>{t(store.lang, 'plan_table')}</th>
+            <th>{t(store.lang, 'plan_strategy')}</th>
+            <th>{t(store.lang, 'plan_reason')}</th>
+            <th>{t(store.lang, 'estimated_rows')}</th>
+            <th>{t(store.lang, 'estimated_bytes')}</th>
+            <th>{t(store.lang, 'plan_cursor')}</th>
+            <th>{t(store.lang, 'plan_resume')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each planReport.plans as plan (plan.table_id)}
+            <tr>
+              <td class="mono">{plan.table_id}</td>
+              <td><Badge text={t(store.lang, `strategy_${plan.strategy}`)} tone="accent" /></td>
+              <td class="plan-reason">
+                <div>{plan.reason}</div>
+                <div class="plan-meta">{plan.estimate_source}</div>
+              </td>
+              <td class="mono">{formatNumber(plan.estimated_rows)}</td>
+              <td class="mono">{formatNumber(plan.estimated_bytes)}{plan.estimated_bytes === null ? '' : ' B'}</td>
+              <td>
+                <div class="mono">{plan.cursor_strategy}</div>
+                <div class="plan-meta">{t(store.lang, 'sample_rate')}: {plan.sampling_rate}</div>
+              </td>
+              <td>
+                <div class="plan-resume">
+                  {plan.resume_supported ? t(store.lang, 'resume_supported') : t(store.lang, 'resume_not_supported')}
+                </div>
+                <div class="plan-meta">{t(store.lang, 'resume_limitation')}</div>
+                {#if !plan.incremental_supported}
+                  <div class="plan-meta">{t(store.lang, 'incremental_limitation')}</div>
+                {/if}
+              </td>
+            </tr>
+            {#if plan.risks.length > 0}
+              <tr class="plan-risk-row">
+                <td colspan="7">
+                  <div class="plan-risk-title">{t(store.lang, 'plan_risks')}</div>
+                  <ul class="plan-risk-list">
+                    {#each plan.risks as risk}<li>{risk}</li>{/each}
+                  </ul>
+                </td>
+              </tr>
+            {/if}
+          {/each}
+        </tbody>
+      </table>
+    </div>
+    {#if planReport.errors.length === 0 && planReport.plans.length > 0 && !canStart}
+      <p class="warn-box">{t(store.lang, 'plan_stale')}</p>
+    {/if}
+  </section>
+{/if}
 
 {#if p}
   <section class="card progress-card">

@@ -10,8 +10,10 @@ import type {
   ScanProgress,
   ScanResult,
   PersistentResultRef,
+  PlanReport,
   Settings,
 } from './types';
+import { planApprovalFailure } from './scanPlan';
 
 export type ActivityView = 'connections' | 'scan' | 'settings' | 'results';
 
@@ -85,12 +87,21 @@ class Store {
   progress = $state<ScanProgress | null>(null);
   scanResults = $state<ScanResult[]>([]);
   persistentRuns = $state<PersistentResultRef[]>([]);
+  /** Metadata-only planner result shown before the explicit start approval. */
+  scanPlanReport = $state<PlanReport | null>(null);
+  scanPlanPending = $state(false);
+  scanPlanError = $state<string | null>(null);
+  /** True while the approved scan_start_persistent request is in flight. */
+  scanStartPending = $state(false);
 
   // --- Model download progress, keyed by file name ---
   downloads = $state<Record<string, DownloadProgress>>({});
 
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private listenersReady = false;
+  private scanPlanRequest = 0;
+  private plannedConnectionId: string | null = null;
+  private plannedOptions: ScanOptions | null = null;
 
   // ---------- logging / status ----------
   log(level: LogLevel, message: string): void {
@@ -287,20 +298,132 @@ class Store {
     return s === 'running' || s === 'pending';
   }
 
-  async startScan(partial: Partial<ScanOptions> = {}): Promise<void> {
-    if (this.scanning) return;
-    if (!this.activeConnectionId) {
-      this.setStatus(this.tr('no_conn'), 'warn');
-      return;
-    }
-    const options: ScanOptions = {
+  private scanOptions(partial: Partial<ScanOptions>): ScanOptions {
+    return {
       ...DEFAULT_SCAN_OPTIONS,
       ...partial,
       // targets always come from the tree checkboxes (empty = all tables)
       tables: [...this.scanTargets],
     };
+  }
+
+  private clearScanPlan(): void {
+    this.scanPlanRequest++;
+    this.scanPlanReport = null;
+    this.scanPlanPending = false;
+    this.scanPlanError = null;
+    this.plannedConnectionId = null;
+    this.plannedOptions = null;
+  }
+
+  /** True only for the exact connection/options that received a valid preview. */
+  canStartScan(partial: Partial<ScanOptions> = {}): boolean {
+    if (
+      this.scanning ||
+      this.scanStartPending ||
+      this.scanPlanPending ||
+      this.scanPlanError ||
+      !this.activeConnectionId
+    ) {
+      return false;
+    }
+    const options = this.scanOptions(partial);
+    return (
+      planApprovalFailure(
+        this.scanPlanReport,
+        this.activeConnectionId,
+        options,
+        this.plannedConnectionId,
+        this.plannedOptions,
+      ) === null
+    );
+  }
+
+  /** Fetch a metadata-only plan; this method never starts a scan. */
+  async previewScan(partial: Partial<ScanOptions> = {}): Promise<boolean> {
+    if (this.scanning || this.scanStartPending) return false;
+    const connId = this.activeConnectionId;
+    if (!connId) {
+      this.setStatus(this.tr('no_conn'), 'warn');
+      return false;
+    }
+    const options = this.scanOptions(partial);
+    const request = ++this.scanPlanRequest;
+    this.scanPlanReport = null;
+    this.scanPlanPending = true;
+    this.scanPlanError = null;
+    this.plannedConnectionId = null;
+    this.plannedOptions = null;
     try {
-      const runId = await api.scanStart(this.activeConnectionId, options);
+      const report = await api.scanPlan(connId, options);
+      if (request !== this.scanPlanRequest) return false;
+      this.scanPlanReport = report;
+      this.plannedConnectionId = connId;
+      this.plannedOptions = { ...options, tables: [...options.tables] };
+      const failure = planApprovalFailure(
+        report,
+        connId,
+        options,
+        this.plannedConnectionId,
+        this.plannedOptions,
+      );
+      if (failure) {
+        this.scanPlanError =
+          failure === 'empty'
+            ? this.tr('plan_empty')
+            : report && report.errors.length > 0
+              ? report.errors.join(' · ')
+              : this.tr('plan_failed');
+        this.setStatus(this.tr('plan_failed'), 'error');
+        return false;
+      }
+      this.info(`scan_plan → ${report.plans.length} ${t(this.lang, 'tables')} (metadata only)`);
+      return true;
+    } catch (e) {
+      if (request === this.scanPlanRequest) {
+        this.scanPlanError = errText(e);
+        this.error(e, 'scan_plan');
+      }
+      return false;
+    } finally {
+      if (request === this.scanPlanRequest) this.scanPlanPending = false;
+    }
+  }
+
+  /**
+   * The button that calls this method is the explicit user approval. Re-check
+   * the preview here as well, so changed options or a failed preview cannot
+   * reach scan_start_persistent.
+   */
+  async startScan(partial: Partial<ScanOptions> = {}): Promise<void> {
+    if (this.scanning || this.scanStartPending || this.scanPlanPending) return;
+    const connId = this.activeConnectionId;
+    if (!connId) {
+      this.setStatus(this.tr('no_conn'), 'warn');
+      return;
+    }
+    const options = this.scanOptions(partial);
+    const failure = planApprovalFailure(
+      this.scanPlanReport,
+      connId,
+      options,
+      this.plannedConnectionId,
+      this.plannedOptions,
+    );
+    if (failure || this.scanPlanError) {
+      const key =
+        failure === 'stale'
+          ? 'plan_stale'
+          : failure === 'missing'
+            ? 'plan_approval_required'
+            : 'plan_failed';
+      this.setStatus(this.tr(key), failure === 'stale' ? 'warn' : 'error');
+      return;
+    }
+    this.scanStartPending = true;
+    try {
+      const runId = await api.scanStart(connId, options);
+      this.clearScanPlan();
       this.runId = runId;
       this.progress = {
         run_id: runId,
@@ -321,6 +444,8 @@ class Store {
       this.beginPolling(runId);
     } catch (e) {
       this.error(e, 'scan_start');
+    } finally {
+      this.scanStartPending = false;
     }
   }
 

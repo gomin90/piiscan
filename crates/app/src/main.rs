@@ -451,12 +451,35 @@ fn scan_cancel(state: State<'_, AppState>, run_id: String) -> Result<(), String>
 }
 
 #[tauri::command]
-fn scan_result(state: State<'_, AppState>, run_id: String) -> Result<Option<ScanResult>, String> {
-    let scans = state.scans.lock().expect("scans lock");
-    scans
-        .get(&run_id)
-        .map(|h| h.result())
-        .ok_or_else(|| format!("unknown run: {run_id}"))
+async fn scan_result(
+    state: State<'_, AppState>,
+    run_id: String,
+) -> Result<Option<ScanResult>, String> {
+    let handle = {
+        let scans = state.scans.lock().expect("scans lock");
+        scans
+            .get(&run_id)
+            .cloned()
+            .ok_or_else(|| format!("unknown run: {run_id}"))?
+    };
+    scan_result_for_handle(&handle, &run_id).await
+}
+
+async fn scan_result_for_handle(
+    handle: &ScanHandle,
+    run_id: &str,
+) -> Result<Option<ScanResult>, String> {
+    if handle.is_persistent_only() {
+        if let Some(store) = handle.persistent_store() {
+            return store
+                .compatibility_result(run_id)
+                .await
+                .map_err(|error| error.to_string());
+        }
+    }
+    // Legacy handles, including persistent scans that fell back to the legacy
+    // in-memory path, retain their existing result behavior.
+    Ok(handle.result())
 }
 
 async fn persistent_store_for(state: &AppState, run_id: &str) -> Result<ResultStore, String> {
@@ -1106,5 +1129,73 @@ mod export_tests {
             selected_export_path(without_extension, "csv").expect("Windows CSV path"),
             std::path::PathBuf::from(r"C:\Users\Test User\report.csv")
         );
+    }
+}
+
+#[cfg(test)]
+mod scan_result_tests {
+    use super::scan_result_for_handle;
+    use piiscan_core::ai::AiEngine;
+    use piiscan_core::config::{AppPaths, Settings};
+    use piiscan_core::db::{ConnectionConfig, DbKind, PoolCache};
+    use piiscan_core::models::ModelManager;
+    use piiscan_core::rules::RuleEngine;
+    use piiscan_core::scan::{start_persistent_scan, ScanContext, ScanOptions};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    #[tokio::test]
+    async fn persistent_handle_returns_compatibility_snapshot() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let _home_guard = ENV_LOCK.lock().await;
+        std::env::set_var("PIISCAN_HOME", dir.path().join("data"));
+        let paths = AppPaths::resolve();
+        paths.ensure_dirs().expect("data dirs");
+
+        // An empty SQLite database is sufficient to exercise the command's
+        // persistent-handle branch without adding a database test dependency.
+        let db_path = dir.path().join("empty.db");
+        std::fs::write(&db_path, b"").expect("pre-create SQLite file");
+        let mut config = ConnectionConfig::new("scan-result-test", DbKind::Sqlite);
+        config.sqlite_path = Some(db_path.to_str().expect("UTF-8 path").to_string());
+        let pool = PoolCache::new().pool(&config).await.expect("scan pool");
+        let models = Arc::new(ModelManager::new(&paths));
+        let context = Arc::new(ScanContext {
+            pool,
+            kind: DbKind::Sqlite,
+            engine: Arc::new(RuleEngine::new()),
+            ai: Arc::new(AiEngine::new(&Settings::default(), models.as_ref(), &paths)),
+            _models: models,
+            options: ScanOptions::default(),
+            label: "scan-result-test".into(),
+        });
+
+        let handle = start_persistent_scan(context);
+        let run_id = handle.progress().run_id;
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if handle.progress().status.is_terminal() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("persistent scan must finish");
+
+        assert!(handle.result().is_none());
+        let result = scan_result_for_handle(&handle, &run_id)
+            .await
+            .expect("compatibility result")
+            .expect("persistent compatibility snapshot");
+        assert_eq!(result.summary.run_id, run_id);
+        assert!(result.tables.is_empty());
+        assert!(result
+            .summary
+            .persistence_notes
+            .iter()
+            .any(|note| note.contains("bounded masked compatibility snapshot")));
     }
 }

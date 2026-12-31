@@ -16,10 +16,15 @@ import type {
   HubFileInfo,
   HubModel,
   InstalledModel,
+  PlanReport,
   ReleaseStatus,
+  ScanOptions,
+  ScanPlan,
   ScanResult,
+  ScanStrategy,
   Settings,
   TableInfo,
+  TablePreflight,
   TestResult,
 } from './types';
 
@@ -134,6 +139,76 @@ const SCAN_STEPS = [
     message: 'scan complete — 7 rows / 49 findings',
   },
 ];
+
+function mockPlan(options: ScanOptions): PlanReport {
+  const requested = options.tables;
+  const matches = (table: TableInfo, target: string): boolean =>
+    target === `${table.schema}.${table.name}` || target === `schema:${table.schema}`;
+  const selected = requested.length === 0
+    ? TABLES
+    : TABLES.filter((table) => requested.some((target) => matches(table, target)));
+  const errors = requested
+    .filter((target) => !TABLES.some((table) => matches(table, target)))
+    .map((target) => `unknown mock scan target: ${target}`);
+  const plans: ScanPlan[] = selected.map((table) => {
+    const tableId = `${table.schema}.${table.name}`;
+    const strategy: ScanStrategy = options.mode === 'meta_only'
+      ? 'metadata'
+      : options.sample_rate < 1
+        ? 'sample'
+        : 'chunked';
+    const estimatedRows = table.row_estimate ?? null;
+    const estimatedBytes = estimatedRows === null ? null : estimatedRows * 1024;
+    const estimateSource = 'mock catalog row estimate';
+    const preflight: TablePreflight = {
+      table_id: tableId,
+      schema: table.schema,
+      table: table.name,
+      kind: table.kind,
+      columns: colInfo(table.name).map((column) => ({
+        name: column.name,
+        data_type: column.data_type,
+        is_primary_key: column.is_primary_key,
+        is_nullable: column.is_nullable,
+        is_binary: /BLOB|BINARY/i.test(column.data_type),
+        excluded: false,
+      })),
+      indexes: 0,
+      partitioned: false,
+      estimated_rows: estimatedRows,
+      estimated_bytes: estimatedBytes,
+      estimate_source: estimateSource,
+      change_column: table.name === 'customers' ? 'signup_at' : null,
+    };
+    return {
+      scan_id: 'run-plan-mock',
+      table_id: tableId,
+      schema: table.schema,
+      table: table.name,
+      strategy,
+      reason: strategy === 'metadata'
+        ? 'metadata-only scan; no cell reads'
+        : strategy === 'sample'
+          ? 'requested deterministic row sampling'
+          : 'non-nullable PK supports keyset chunks',
+      risks: [
+        'Persistent resume is not wired; the checkpoint is a fingerprint, not a restorable cursor.',
+        'A change column exists, but incremental scan requires a trusted previous watermark and schema validation.',
+      ],
+      estimated_rows: estimatedRows,
+      estimated_bytes: estimatedBytes,
+      estimate_source: estimateSource,
+      cursor_strategy: strategy === 'metadata' ? 'metadata' : 'keyset',
+      sampling_rate: options.sample_rate,
+      resume_supported: false,
+      partitioned: false,
+      incremental_supported: false,
+      preflight,
+    };
+  });
+  return { plans, errors };
+}
+
 async function invoke(cmd: string, args?: Args): Promise<unknown> {
   switch (cmd) {
     // ---- connections ----
@@ -276,6 +351,8 @@ async function invoke(cmd: string, args?: Args): Promise<unknown> {
       } satisfies ReleaseStatus;
 
     // ---- scan ----
+    case 'scan_plan':
+      return mockPlan(args?.['options'] as ScanOptions);
     case 'scan_start':
     case 'scan_start_persistent': {
       state.scanStep = 0;
