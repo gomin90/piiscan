@@ -79,6 +79,7 @@ pub async fn list_schemas(kind: DbKind, pool: &AnyPool) -> Result<Vec<String>> {
 /// List tables and views of one schema.
 pub async fn list_tables(kind: DbKind, pool: &AnyPool, schema: &str) -> Result<Vec<TableInfo>> {
     kind.validate_ident(schema)?;
+    let placeholder = kind.placeholder(1);
     let sql = match kind {
         DbKind::Sqlite => "SELECT name, type FROM sqlite_master \
              WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' \
@@ -86,17 +87,19 @@ pub async fn list_tables(kind: DbKind, pool: &AnyPool, schema: &str) -> Result<V
             .to_string(),
         // pg_catalog is never privilege-filtered (information_schema.tables hides
         // tables the role lacks SELECT on, which silently rendered as "no tables").
-        DbKind::Postgres => "SELECT c.relname::text, \
+        DbKind::Postgres => format!(
+            "SELECT c.relname::text, \
              CASE WHEN c.relkind IN ('v','m') THEN 'VIEW' ELSE 'TABLE' END \
              FROM pg_catalog.pg_class c \
              JOIN pg_catalog.pg_namespace n ON c.relnamespace = n.oid \
-             WHERE n.nspname = $1 AND c.relkind IN ('r','p','v','m') \
+             WHERE n.nspname = {placeholder} AND c.relkind IN ('r','p','v','m') \
              ORDER BY c.relname"
-            .to_string(),
-        DbKind::Mysql => "SELECT table_name, table_type FROM information_schema.tables \
-             WHERE table_schema = $1 AND table_type IN ('BASE TABLE','VIEW') \
+        ),
+        DbKind::Mysql => format!(
+            "SELECT table_name, table_type FROM information_schema.tables \
+             WHERE table_schema = {placeholder} AND table_type IN ('BASE TABLE','VIEW') \
              ORDER BY table_name"
-            .to_string(),
+        ),
     };
     // sql is built from static dialect strings only (no user input).
     let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
@@ -324,11 +327,13 @@ async fn list_columns_std(
     } else {
         ""
     };
+    let schema_placeholder = kind.placeholder(1);
+    let table_placeholder = kind.placeholder(2);
     let sql = format!(
         "SELECT column_name, ordinal_position, data_type, is_nullable, \
          character_maximum_length{comment_col} \
          FROM information_schema.columns \
-         WHERE table_schema = $1 AND table_name = $2 \
+         WHERE table_schema = {schema_placeholder} AND table_name = {table_placeholder} \
          ORDER BY ordinal_position"
     );
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
@@ -364,16 +369,18 @@ async fn list_columns_std(
         });
     }
 
-    let pk_sql = "SELECT kcu.column_name, kcu.ordinal_position \
-                  FROM information_schema.table_constraints tc \
-                  JOIN information_schema.key_column_usage kcu \
-                    ON tc.constraint_name = kcu.constraint_name \
-                   AND tc.table_schema = kcu.table_schema \
-                   AND tc.table_name = kcu.table_name \
-                  WHERE tc.table_schema = $1 AND tc.table_name = $2 \
-                    AND tc.constraint_type = 'PRIMARY KEY' \
-                  ORDER BY kcu.ordinal_position";
-    let pk_rows = sqlx::query(pk_sql)
+    let pk_sql = format!(
+        "SELECT kcu.column_name, kcu.ordinal_position \
+         FROM information_schema.table_constraints tc \
+         JOIN information_schema.key_column_usage kcu \
+           ON tc.constraint_name = kcu.constraint_name \
+          AND tc.table_schema = kcu.table_schema \
+          AND tc.table_name = kcu.table_name \
+         WHERE tc.table_schema = {schema_placeholder} AND tc.table_name = {table_placeholder} \
+           AND tc.constraint_type = 'PRIMARY KEY' \
+         ORDER BY kcu.ordinal_position"
+    );
+    let pk_rows = sqlx::query(sqlx::AssertSqlSafe(pk_sql))
         .bind(schema.to_string())
         .bind(table.to_string())
         .fetch_all(pool)

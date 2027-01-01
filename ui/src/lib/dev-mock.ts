@@ -26,6 +26,14 @@ import type {
   TableInfo,
   TablePreflight,
   TestResult,
+  StoredScanRun,
+  TableSummaryRecord,
+  ColumnSummaryRecord,
+  FindingSampleRecord,
+  ScanErrorRecord,
+  TableProgressRecord,
+  Page,
+  ResultSort,
 } from './types';
 
 type Args = Record<string, unknown> | undefined;
@@ -38,10 +46,15 @@ export const DEV_MOCK_SENTINEL = '__PIISCAN_DEV_MOCK__';
 
 const DEFAULT_SETTINGS: Settings = {
   language: 'ko',
+  theme: 'dark',
   scan_batch_size: 1000,
   scan_max_rows: 0,
   scan_sample_rate: 1.0,
   keep_detail_hits: 20000,
+  keep_detail_samples: 50,
+  sidecar_retention_days: 30,
+  sidecar_max_runs: 200,
+  sidecar_max_bytes: 1 << 30,
   ai_enabled: true,
   ai_review_mode: 'selective',
   ai_max_reviews_per_run: 5000,
@@ -58,6 +71,8 @@ const state = {
   settings: { ...DEFAULT_SETTINGS },
   installed: [] as InstalledModel[],
   scanStep: 0,
+  mockRunId: scanFixture.summary.run_id as string,
+  deletedRuns: new Set<string>(),
 };
 
 const TABLES: TableInfo[] = [
@@ -209,16 +224,193 @@ function mockPlan(options: ScanOptions): PlanReport {
   return { plans, errors };
 }
 
+const legacyScan = scanFixture as unknown as ScanResult;
+
+function mockStoredRun(runId: string): StoredScanRun {
+  const stats = legacyScan.summary.stats ?? {
+    rows_fetched: legacyScan.summary.rows_scanned,
+    rows_sampled: legacyScan.summary.rows_scanned,
+    rows_analyzed: legacyScan.summary.rows_scanned,
+    rows_with_findings: 0,
+    findings_count: legacyScan.summary.findings_total,
+  };
+  return {
+    summary: { ...legacyScan.summary, run_id: runId, stats },
+    database_info: 'SQLite · browser development fixture',
+    scan_options: { mode: 'full', tables: [], batch_size: 1000, max_rows: 0, sample_rate: 1, ai_review: false, include_clean: false },
+    rule_version: 'mock-rules-v1',
+    coverage: stats,
+  };
+}
+
+function mockPage<T>(items: T[], limit: number, offset: number): Page<T> {
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+  const safeOffset = Math.max(0, Math.floor(offset));
+  const hasMore = items.length > safeOffset + safeLimit;
+  return {
+    items: items.slice(safeOffset, safeOffset + safeLimit),
+    has_more: hasMore,
+    next_offset: hasMore ? safeOffset + safeLimit : null,
+  };
+}
+
+function mockSort<T>(items: T[], sort: ResultSort | undefined, value: (item: T) => string | number): T[] {
+  if (!sort) return items;
+  return [...items].sort((a, b) => {
+    const left = value(a);
+    const right = value(b);
+    const result = typeof left === 'number' && typeof right === 'number'
+      ? left - right
+      : String(left).localeCompare(String(right));
+    return sort.descending ? -result : result;
+  });
+}
+
+function mockTables(runId: string): TableSummaryRecord[] {
+  return legacyScan.tables.map((table) => {
+    const stats = table.stats;
+    const affectedRows = stats?.rows_with_findings ?? new Set(table.findings.map((finding) => finding.row_no)).size;
+    return {
+      scan_id: runId,
+      table_id: `${table.schema}.${table.table}`,
+      schema: table.schema,
+      table: table.table,
+      status: table.failed ? 'failed' : table.cancelled ? 'cancelled' : 'done',
+      rows_fetched: stats?.rows_fetched ?? table.rows_scanned,
+      rows_sampled: stats?.rows_sampled ?? table.rows_scanned,
+      rows_analyzed: stats?.rows_analyzed ?? table.rows_scanned,
+      total_findings: stats?.findings_count ?? table.findings.length + table.meta_risks.length,
+      affected_rows: affectedRows,
+      risk_summary: JSON.stringify({ sensitive_review_required: table.sensitive_review_required ?? false, meta_risks: table.meta_risks.length }),
+      error: table.error,
+      checkpoint: null,
+    };
+  });
+}
+
+function mockColumns(runId: string): ColumnSummaryRecord[] {
+  const records = new Map<string, ColumnSummaryRecord>();
+  const affectedRows = new Map<string, Set<number>>();
+  for (const table of legacyScan.tables) {
+    const tableId = `${table.schema}.${table.table}`;
+    for (const finding of table.findings) {
+      const key = `${tableId}:${finding.column}:${finding.finding.pii_type}`;
+      const previous = records.get(key);
+      const rows = affectedRows.get(key) ?? new Set<number>();
+      rows.add(finding.row_no);
+      affectedRows.set(key, rows);
+      records.set(key, {
+        scan_id: runId,
+        table_id: tableId,
+        column_id: finding.column,
+        pii_type: finding.finding.pii_type,
+        findings_count: (previous?.findings_count ?? 0) + 1,
+        affected_rows: rows.size,
+        confidence: Math.max(previous?.confidence ?? 0, finding.finding.confidence),
+        risk_level: finding.finding.confidence >= 0.8 ? 'high' : finding.finding.confidence >= 0.5 ? 'medium' : 'low',
+        data_type: COLUMNS[table.table]?.find((column) => column[0] === finding.column)?.[1] ?? 'unknown',
+      });
+    }
+  }
+  return [...records.values()];
+}
+
+function mockFindings(runId: string): FindingSampleRecord[] {
+  const records: FindingSampleRecord[] = [];
+  for (const table of legacyScan.tables) {
+    const tableId = `${table.schema}.${table.table}`;
+    for (const finding of table.findings) {
+      records.push({
+        id: records.length + 1,
+        scan_id: runId,
+        table_id: tableId,
+        column_id: finding.column,
+        pii_type: finding.finding.pii_type,
+        masked_value: '••••••',
+        fingerprint: `mock-fingerprint-${records.length + 1}`,
+        evidence: finding.finding.detail,
+        row_no: finding.row_no,
+        row_key: `mock-key-${finding.row_no}`,
+        confidence: finding.finding.confidence,
+        created_at: legacyScan.summary.started_at,
+        schema: table.schema,
+        table: table.table,
+        data_type: COLUMNS[table.table]?.find((column) => column[0] === finding.column)?.[1] ?? 'unknown',
+      });
+    }
+  }
+  return records;
+}
+
+function filteredTables(runId: string, search?: string, status?: string, sort?: ResultSort): TableSummaryRecord[] {
+  const query = search?.toLowerCase();
+  return mockSort(
+    mockTables(runId).filter((table) =>
+      (!query || table.table_id.toLowerCase().includes(query)) && (!status || table.status === status)
+    ),
+    sort,
+    (table) => (table as unknown as Record<string, string | number>)[sort?.column ?? 'table_id'] ?? '',
+  );
+}
+
+function filteredColumns(runId: string, tableId: string, piiType?: string, search?: string, sort?: ResultSort): ColumnSummaryRecord[] {
+  const query = search?.toLowerCase();
+  return mockSort(
+    mockColumns(runId).filter((column) =>
+      column.table_id === tableId && (!piiType || column.pii_type === piiType) &&
+      (!query || column.column_id.toLowerCase().includes(query))
+    ),
+    sort,
+    (column) => (column as unknown as Record<string, string | number>)[sort?.column ?? 'column_id'] ?? '',
+  );
+}
+
+function filteredFindings(
+  runId: string,
+  tableId?: string,
+  columnId?: string,
+  piiType?: string,
+  search?: string,
+  minConfidence?: number,
+  sort?: ResultSort,
+): FindingSampleRecord[] {
+  const query = search?.toLowerCase();
+  return mockSort(
+    mockFindings(runId).filter((finding) =>
+      (!tableId || finding.table_id === tableId) && (!columnId || finding.column_id === columnId) &&
+      (!piiType || finding.pii_type === piiType) && (minConfidence === undefined || finding.confidence >= minConfidence) &&
+      (!query || finding.masked_value.toLowerCase().includes(query) || finding.evidence.toLowerCase().includes(query))
+    ),
+    sort,
+    (finding) => (finding as unknown as Record<string, string | number>)[sort?.column ?? 'id'] ?? '',
+  );
+}
+
+function publicConnection(conn: ConnectionConfig): ConnectionConfig {
+  // Keep the mock's session credential internally, but mirror the real IPC
+  // contract: only redacted metadata crosses the boundary.
+  const metadata: ConnectionConfig = { ...conn };
+  delete metadata.password;
+  return {
+    ...metadata,
+    has_password: Boolean(conn.password || conn.password_env),
+  };
+}
+
 async function invoke(cmd: string, args?: Args): Promise<unknown> {
   switch (cmd) {
     // ---- connections ----
     case 'connections_list':
-      return [...state.connections];
+      return state.connections.map(publicConnection);
     case 'connections_save': {
       const cfg = args?.['cfg'] as ConnectionConfig;
       const existing = state.connections.find((c) => c.id === cfg.id);
-      if (existing) Object.assign(existing, cfg);
-      else state.connections.push({ ...cfg, id: crypto.randomUUID() });
+      if (existing) {
+        const envChanged = (existing.password_env ?? null) !== (cfg.password_env ?? null);
+        const password = cfg.password || (envChanged ? undefined : existing.password);
+        Object.assign(existing, cfg);
+        existing.password = password;
+      } else state.connections.push({ ...cfg, id: crypto.randomUUID() });
       return null;
     }
     case 'connections_remove': {
@@ -356,20 +548,115 @@ async function invoke(cmd: string, args?: Args): Promise<unknown> {
     case 'scan_start':
     case 'scan_start_persistent': {
       state.scanStep = 0;
-      return `run-mock-${Date.now()}`;
+      state.mockRunId = `run-mock-${Date.now()}`;
+      return state.mockRunId;
     }
     case 'scan_progress': {
-      const runId = String(args?.['runId'] ?? 'run-mock');
+      const runId = String(args?.['runId'] ?? state.mockRunId);
       const step = SCAN_STEPS[Math.min(state.scanStep, SCAN_STEPS.length - 1)];
       state.scanStep += 1;
-      return { run_id: runId, ...step };
+      return {
+        run_id: runId,
+        ...step,
+        stats: {
+          rows_fetched: step.rows_scanned,
+          rows_sampled: step.rows_scanned,
+          rows_analyzed: step.rows_scanned,
+          rows_with_findings: step.rows_scanned,
+          findings_count: step.findings_total,
+        },
+      };
     }
     case 'scan_cancel': {
       state.scanStep = SCAN_STEPS.length; // next poll reports done
       return null;
     }
     case 'scan_result':
-      return scanFixture as unknown as ScanResult;
+      return legacyScan;
+    case 'scan_run_summary': {
+      const runId = String(args?.['runId'] ?? state.mockRunId);
+      if (state.deletedRuns.has(runId)) throw new Error(`unknown persisted run: ${runId}`);
+      return mockStoredRun(runId);
+    }
+    case 'scan_runs_list': {
+      const runs = state.deletedRuns.has(state.mockRunId) ? [] : [mockStoredRun(state.mockRunId)];
+      return mockPage(runs, Number(args?.['limit'] ?? 50), Number(args?.['offset'] ?? 0));
+    }
+    case 'scan_run_delete': {
+      const runId = String(args?.['runId'] ?? '');
+      if (!runId || state.deletedRuns.has(runId)) return false;
+      state.deletedRuns.add(runId);
+      return true;
+    }
+    case 'scan_runs_prune':
+      return { removed_run_ids: [], removed_bytes: 0, remaining_runs: state.deletedRuns.size ? 0 : 1, remaining_bytes: 0, failed_run_ids: [] };
+    case 'scan_table_summaries':
+    case 'scan_table_summaries_sorted': {
+      const runId = String(args?.['runId'] ?? state.mockRunId);
+      const tableId = args?.['tableId'] ? String(args['tableId']) : undefined;
+      const sort = args?.['sort'] as ResultSort | undefined;
+      const items = filteredTables(runId, undefined, undefined, sort).filter((table) => !tableId || table.table_id === tableId);
+      return mockPage(items, Number(args?.['limit'] ?? 50), Number(args?.['offset'] ?? 0));
+    }
+    case 'scan_table_summaries_filtered': {
+      const runId = String(args?.['runId'] ?? state.mockRunId);
+      const tableId = args?.['tableId'] ? String(args['tableId']) : undefined;
+      const search = args?.['search'] ? String(args['search']) : undefined;
+      const status = args?.['status'] ? String(args['status']) : undefined;
+      const items = filteredTables(runId, search, status, args?.['sort'] as ResultSort | undefined)
+        .filter((table) => !tableId || table.table_id === tableId);
+      return mockPage(items, Number(args?.['limit'] ?? 50), Number(args?.['offset'] ?? 0));
+    }
+    case 'scan_column_summaries':
+    case 'scan_column_summaries_sorted': {
+      const runId = String(args?.['runId'] ?? state.mockRunId);
+      const tableId = String(args?.['tableId'] ?? '');
+      const piiType = args?.['piiType'] ? String(args['piiType']) : undefined;
+      const search = args?.['search'] ? String(args['search']) : undefined;
+      const items = filteredColumns(runId, tableId, piiType, search, args?.['sort'] as ResultSort | undefined);
+      return mockPage(items, Number(args?.['limit'] ?? 50), Number(args?.['offset'] ?? 0));
+    }
+    case 'scan_finding_samples':
+    case 'scan_finding_samples_sorted':
+    case 'scan_finding_samples_filtered': {
+      const runId = String(args?.['runId'] ?? state.mockRunId);
+      const tableId = args?.['tableId'] ? String(args['tableId']) : undefined;
+      const columnId = args?.['columnId'] ? String(args['columnId']) : undefined;
+      const piiType = args?.['piiType'] ? String(args['piiType']) : undefined;
+      const search = args?.['search'] ? String(args['search']) : undefined;
+      const minConfidence = args?.['minConfidence'] === null || args?.['minConfidence'] === undefined
+        ? undefined
+        : Number(args['minConfidence']);
+      const items = filteredFindings(runId, tableId, columnId, piiType, search, minConfidence, args?.['sort'] as ResultSort | undefined);
+      return mockPage(items, Number(args?.['limit'] ?? 50), Number(args?.['offset'] ?? 0));
+    }
+    case 'scan_error_page':
+      return mockPage<ScanErrorRecord>([], Number(args?.['limit'] ?? 50), Number(args?.['offset'] ?? 0));
+    case 'scan_table_progress': {
+      const runId = String(args?.['runId'] ?? state.mockRunId);
+      const items: TableProgressRecord[] = mockTables(runId).map((table) => ({
+        scan_id: runId,
+        table_id: table.table_id,
+        rows_fetched: table.rows_fetched,
+        rows_sampled: table.rows_sampled,
+        rows_analyzed: table.rows_analyzed,
+        last_cursor: null,
+        status: table.status,
+        updated_at: legacyScan.summary.finished_at ?? legacyScan.summary.started_at,
+      }));
+      return mockPage(items, Number(args?.['limit'] ?? 50), Number(args?.['offset'] ?? 0));
+    }
+    case 'choose_export_path':
+      // Browser dev cannot create a Tauri file dialog or a real report file.
+      return null;
+    case 'export_report':
+      throw new Error('Report export is unavailable in the browser dev mock.');
+    case 'export_cancel':
+      return null;
+    case 'export_progress':
+      return { run_id: String(args?.['runId'] ?? state.mockRunId), format: 'html', status: 'done', records_written: 0, bytes_written: 0, cancelled: false };
+    case 'open_html_report':
+      throw new Error('Opening reports is unavailable in the browser dev mock.');
 
     default:
       return null;

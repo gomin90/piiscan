@@ -120,11 +120,36 @@ impl LlmBackend {
     }
 }
 
+/// Sidecar (`runs/<run_id>.sqlite`) retention policy.
+/// A zero limit disables that dimension; all three zero = keep everything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SidecarRetention {
+    /// Remove sidecars older than this many days (mtime).
+    pub retention_days: u64,
+    /// Keep at most this many sidecars (oldest removed first).
+    pub max_runs: usize,
+    /// Keep total sidecar bytes at or below this cap (oldest removed first).
+    pub max_bytes: u64,
+}
+
+impl Default for SidecarRetention {
+    fn default() -> Self {
+        Self {
+            retention_days: 30,
+            max_runs: 200,
+            max_bytes: 1 << 30, // 1 GiB
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// UI language: "ko" | "en"
     pub language: String,
+    /// UI color theme: "dark" | "light". Missing values default to dark.
+    pub theme: String,
     /// Rows fetched per DB round-trip.
     pub scan_batch_size: usize,
     /// Cap on scanned rows; 0 = unlimited.
@@ -135,6 +160,12 @@ pub struct Settings {
     pub keep_detail_hits: usize,
     /// Cap on stored masked samples per column.
     pub keep_detail_samples: usize,
+    /// Automatic sidecar retention: age in days (0 = unlimited).
+    pub sidecar_retention_days: u64,
+    /// Automatic sidecar retention: maximum number of run sidecars (0 = unlimited).
+    pub sidecar_max_runs: usize,
+    /// Automatic sidecar retention: maximum total sidecar bytes (0 = unlimited).
+    pub sidecar_max_bytes: u64,
     pub ai_enabled: bool,
     pub ai_review_mode: ReviewMode,
     pub ai_max_reviews_per_run: usize,
@@ -154,11 +185,15 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             language: "ko".into(),
+            theme: "dark".into(),
             scan_batch_size: 1_000,
             scan_max_rows: 0,
             scan_sample_rate: 1.0,
             keep_detail_hits: 20_000,
             keep_detail_samples: 50,
+            sidecar_retention_days: SidecarRetention::default().retention_days,
+            sidecar_max_runs: SidecarRetention::default().max_runs,
+            sidecar_max_bytes: SidecarRetention::default().max_bytes,
             ai_enabled: true,
             ai_review_mode: ReviewMode::Selective,
             ai_max_reviews_per_run: 5_000,
@@ -172,11 +207,40 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    pub fn sidecar_retention(&self) -> SidecarRetention {
+        SidecarRetention {
+            retention_days: self.sidecar_retention_days,
+            max_runs: self.sidecar_max_runs,
+            max_bytes: self.sidecar_max_bytes,
+        }
+    }
+}
+
+/// Load settings while distinguishing a missing file from an unreadable or
+/// malformed one. Retention callers use this checked form so a damaged settings
+/// file cannot silently turn into the aggressive default deletion policy.
+pub fn try_load_settings(paths: &AppPaths) -> Result<Settings> {
+    let path = paths.settings_file();
+    let contents = match std::fs::read_to_string(&path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Settings::default());
+        }
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("failed to read settings {}", path.display()));
+        }
+    };
+    serde_json::from_str::<Settings>(&contents)
+        .with_context(|| format!("failed to parse settings {}", path.display()))
+}
+
+/// Compatibility settings loader for UI and non-retention callers. New code
+/// that performs deletion must use `try_load_settings` instead of falling back
+/// to defaults after an error.
 pub fn load_settings(paths: &AppPaths) -> Settings {
-    std::fs::read_to_string(paths.settings_file())
-        .ok()
-        .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
-        .unwrap_or_default()
+    try_load_settings(paths).unwrap_or_default()
 }
 
 pub fn save_settings(paths: &AppPaths, settings: &Settings) -> Result<()> {
@@ -278,9 +342,9 @@ pub fn read_json_file<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> 
 /// OS keychain abstraction for credentials (B2/M5).
 ///
 /// `account` identifies the credential (for DB connections: the connection
-/// id). Errors are plain `String`s so callers can log-and-fall-back to the
-/// legacy plaintext `connections.json` path without matching backend error
-/// types. Secret *values* must never be logged by callers.
+/// id). Errors are plain `String`s so callers can log the failure without
+/// matching backend error types. Secret *values* must never be logged by
+/// callers, and unavailable stores must not cause plaintext file fallback.
 pub trait SecretStore: Send + Sync {
     /// Stored secret, or `Ok(None)` when no entry exists.
     fn get(&self, account: &str) -> Result<Option<String>, String>;
@@ -288,6 +352,11 @@ pub trait SecretStore: Send + Sync {
     fn set(&self, account: &str, secret: &str) -> Result<(), String>;
     /// Remove the stored secret; a missing entry is not an error.
     fn delete(&self, account: &str) -> Result<(), String>;
+    /// Whether this store persists credentials. Disabled stores return false
+    /// so connection loading/saving never attempts OS keychain I/O.
+    fn persists_secrets(&self) -> bool {
+        true
+    }
 }
 
 /// Default keychain service name for piiscan entries.
@@ -376,14 +445,18 @@ impl SecretStore for MemoryStore {
     }
 }
 
-/// A [`SecretStore`] that reports the OS keychain as *unavailable*. Callers
-/// (connection load/save) then fall back to the legacy local-file credential
-/// form (0600 `connections.json`) instead of the keychain. Used to disable the
-/// keychain feature entirely on request — no OS prompts, no keychain reads/writes.
+/// A [`SecretStore`] that reports the OS keychain as *unavailable*. Connection
+/// metadata is still saved, but credentials are not persisted to disk: callers
+/// must inject them at runtime through an environment variable, stdin, or a
+/// process-local session store. Used to disable keychain prompts/reads/writes.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DisabledSecretStore;
 
 impl SecretStore for DisabledSecretStore {
+    fn persists_secrets(&self) -> bool {
+        false
+    }
+
     fn get(&self, _account: &str) -> Result<Option<String>, String> {
         Err("keychain disabled".to_string())
     }
@@ -398,6 +471,17 @@ impl SecretStore for DisabledSecretStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_theme_defaults_for_legacy_json() {
+        let legacy: Settings =
+            serde_json::from_str(r#"{"language":"ko"}"#).expect("legacy settings JSON");
+        assert_eq!(legacy.theme, "dark");
+
+        let light: Settings =
+            serde_json::from_str(r#"{"theme":"light"}"#).expect("light settings JSON");
+        assert_eq!(light.theme, "light");
+    }
 
     #[test]
     fn atomic_write_replaces_existing_file() {

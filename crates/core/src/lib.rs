@@ -27,7 +27,7 @@ pub mod rules;
 pub mod scan;
 pub mod util;
 
-pub use config::{load_settings, save_settings, AppPaths, ReviewMode, Settings};
-pub use db::{test_connection, ConnectionConfig, ConnectionStore, DbKind};
+pub use config::{load_settings, save_settings, AppPaths, ReviewMode, Settings, SidecarRetention};
+pub use db::{test_connection, ConnectionConfig, ConnectionStore, DbKind, SslMode};
 pub use models::{catalog::CatalogModel, InstalledModel, ModelManager};
 pub use scan::{ScanContext, ScanHandle, ScanOptions, ScanResult};

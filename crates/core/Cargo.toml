@@ -25,6 +25,7 @@ futures.workspace = true
 tokio-stream.workspace = true
 sqlx.workspace = true
 tempfile.workspace = true
+fs2.workspace = true
 # OS keychain credential storage (B2/M5). keyring 3.x ships NO backend by
 # default — without an explicit feature it silently uses the in-process mock
 # store (writes vanish). Pin the real backend per platform.

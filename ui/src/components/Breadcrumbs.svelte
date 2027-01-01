@@ -9,10 +9,13 @@ interface ColumnsPayload {
 }
 
 const kindIcon: Record<TabKind, string> = {
+  overview: 'database',
   columns: 'table',
   scan: 'search',
   settings: 'sliders',
   result: 'chart',
+  progress: 'bolt',
+  report: 'download',
 };
 
 const tab = $derived(store.activeTab);

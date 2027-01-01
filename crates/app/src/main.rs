@@ -5,7 +5,7 @@
 //! the core crate. GUI is the primary interface (CLI is secondary).
 mod release;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -27,12 +27,12 @@ use piiscan_core::report::streaming::{
 use piiscan_core::rules::RuleEngine;
 use piiscan_core::scan::planner::PlanReport;
 use piiscan_core::scan::result_store::{
-    ColumnSummaryRecord, FindingSampleRecord, Page, ResultSort, ResultStore, ScanErrorRecord,
-    StoredScanRun, TableProgressRecord, TableSummaryRecord,
+    ColumnSummaryRecord, FindingSampleRecord, Page, PruneReport, ResultSort, ResultStore,
+    ScanErrorRecord, StoredScanRun, TableProgressRecord, TableSummaryRecord,
 };
 use piiscan_core::scan::{
-    start_persistent_scan, start_scan, RawExportRecord, ScanContext, ScanHandle, ScanOptions,
-    ScanProgress, ScanResult,
+    retention_protected_run_ids, start_persistent_scan, start_scan, RawExportRecord,
+    RunProtectionGuard, ScanContext, ScanHandle, ScanOptions, ScanProgress, ScanResult,
 };
 use serde::Serialize;
 use tauri::{Emitter, State};
@@ -42,6 +42,9 @@ struct ExportJob {
     control: Arc<ExportControl>,
     format: String,
     status: String,
+    /// Keeps core-initiated retention passes from unlinking this run while the
+    /// export is reading it. `None` after completion releases the lease.
+    protection: Option<RunProtectionGuard>,
 }
 
 #[derive(Serialize)]
@@ -61,6 +64,12 @@ struct AppState {
     models: Arc<ModelManager>,
     scans: Mutex<HashMap<String, ScanHandle>>,
     exports: Mutex<HashMap<String, ExportJob>>,
+    /// Serializes export registration, run deletion, and app retention passes
+    /// so their protection checks and sidecar operations cannot race each other.
+    run_operations: Mutex<()>,
+    /// GUI-supplied credentials live only for this process. They are never
+    /// serialized into connections.json or returned by connection IPC.
+    runtime_secrets: Mutex<HashMap<String, String>>,
 }
 
 fn main() {
@@ -82,8 +91,13 @@ fn main() {
         models: Arc::new(ModelManager::new(&paths)),
         scans: Mutex::new(HashMap::new()),
         exports: Mutex::new(HashMap::new()),
+        run_operations: Mutex::new(()),
+        runtime_secrets: Mutex::new(HashMap::new()),
         paths,
     };
+    if let Err(error) = prune_sidecars(&state) {
+        tracing::warn!("initial sidecar retention pass failed: {error}");
+    }
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -113,12 +127,17 @@ fn main() {
             scan_result,
             scan_plan,
             scan_run_summary,
+            scan_runs_list,
+            scan_run_delete,
+            scan_runs_prune,
             scan_table_summaries,
             scan_table_summaries_sorted,
+            scan_table_summaries_filtered,
             scan_column_summaries,
             scan_column_summaries_sorted,
             scan_finding_samples,
             scan_finding_samples_sorted,
+            scan_finding_samples_filtered,
             scan_error_page,
             scan_table_progress,
             export_report,
@@ -135,14 +154,80 @@ fn main() {
 // Connections
 // ---------------------------------------------------------------------------
 
-/// The OS keychain feature is disabled (per user request): credentials are kept
-/// in the local 0600 `connections.json` via the load/save fallback path instead.
+/// The OS keychain feature is disabled (per user request). Metadata is saved
+/// without passwords; GUI credentials remain in process memory and other
+/// credentials are resolved from the connection's environment variable.
 fn secret_store() -> DisabledSecretStore {
     DisabledSecretStore
 }
 
 fn load_store(state: &AppState) -> ConnectionStore {
-    ConnectionStore::load_with_secrets(&state.paths.connections_file(), &secret_store())
+    let mut store =
+        ConnectionStore::load_with_secrets(&state.paths.connections_file(), &secret_store());
+    let runtime = {
+        let mut secrets = state.runtime_secrets.lock().expect("runtime secrets lock");
+        // Preserve a legacy/keychain credential for this GUI session while the
+        // plaintext file is scrubbed. Explicit session values always win.
+        for cfg in &store.connections {
+            if let Some(secret) = cfg.password.as_deref().filter(|value| !value.is_empty()) {
+                secrets
+                    .entry(cfg.id.clone())
+                    .or_insert_with(|| secret.to_string());
+            }
+        }
+        secrets.clone()
+    };
+    store.apply_runtime_secrets(&runtime);
+    store
+}
+
+/// Protect active scans and in-flight exports. Finished handles may remain in
+/// the bounded cache for polling compatibility, but they must not disable
+/// age/count/byte retention forever.
+fn protected_run_ids(state: &AppState) -> HashSet<String> {
+    // Core scan workers and exports share these leases with core-initiated
+    // pruning, not just with the app's own prune command.
+    let mut protected = retention_protected_run_ids();
+    protected.extend(
+        state
+            .scans
+            .lock()
+            .expect("scans lock")
+            .iter()
+            .filter(|(_, handle)| !handle.progress().status.is_terminal())
+            .map(|(run_id, _)| run_id.clone()),
+    );
+    protected.extend(
+        state
+            .exports
+            .lock()
+            .expect("exports lock")
+            .iter()
+            .filter(|(_, job)| matches!(job.status.as_str(), "running" | "cancelling"))
+            .map(|(run_id, _)| run_id.clone()),
+    );
+    protected
+}
+
+fn prune_sidecars(state: &AppState) -> Result<PruneReport, String> {
+    let _operation = state.run_operations.lock().expect("run operations lock");
+    // Do not use the in-memory/default settings as a fallback for deletion:
+    // malformed or unreadable JSON must skip the automatic retention pass.
+    let settings =
+        piiscan_core::config::try_load_settings(&state.paths).map_err(|error| error.to_string())?;
+    let report = ResultStore::prune_runs(
+        &state.paths,
+        &settings.sidecar_retention(),
+        &protected_run_ids(state),
+    )
+    .map_err(|error| error.to_string())?;
+    if !report.failed_run_ids.is_empty() {
+        tracing::warn!(
+            "sidecar retention pass partially failed: {}",
+            report.failed_run_ids.join(", ")
+        );
+    }
+    Ok(report)
 }
 
 #[tauri::command]
@@ -166,7 +251,28 @@ async fn connections_save(
         cfg.id = uuid::Uuid::new_v4().to_string();
     }
     let id = cfg.id.clone();
+    if let Some(secret) = cfg.password.as_deref().filter(|value| !value.is_empty()) {
+        state
+            .runtime_secrets
+            .lock()
+            .expect("runtime secrets lock")
+            .insert(id.clone(), secret.to_string());
+    }
     let mut store = load_store(&state);
+    let env_changed = store
+        .get(&id)
+        .is_some_and(|old| old.password_env_name() != cfg.password_env_name());
+    if env_changed && cfg.password.as_deref().is_none_or(str::is_empty) {
+        // A blank password keeps the current session credential only while the
+        // environment variable name is unchanged. Selecting a new variable must
+        // not be masked by the old session value.
+        state
+            .runtime_secrets
+            .lock()
+            .expect("runtime secrets lock")
+            .remove(&id);
+        store = load_store(&state);
+    }
     store.upsert(cfg);
     store
         .save_with_secrets(&state.paths.connections_file(), &secret_store())
@@ -185,6 +291,11 @@ async fn connections_remove(state: State<'_, AppState>, id: String) -> Result<bo
         store
             .save_with_secrets(&state.paths.connections_file(), &secrets)
             .map_err(|e| e.to_string())?;
+        state
+            .runtime_secrets
+            .lock()
+            .expect("runtime secrets lock")
+            .remove(&id);
         state.pools.drop(&id).await;
     }
     Ok(removed)
@@ -344,6 +455,9 @@ fn settings_get(state: State<'_, AppState>) -> Result<Settings, String> {
 fn settings_save(state: State<'_, AppState>, settings: Settings) -> Result<(), String> {
     piiscan_core::save_settings(&state.paths, &settings).map_err(|e| e.to_string())?;
     *state.settings.lock().expect("settings lock") = settings;
+    if let Err(error) = prune_sidecars(&state) {
+        tracing::warn!("sidecar retention pass after settings save failed: {error}");
+    }
     Ok(())
 }
 
@@ -462,15 +576,40 @@ async fn scan_result(
             .cloned()
             .ok_or_else(|| format!("unknown run: {run_id}"))?
     };
-    scan_result_for_handle(&handle, &run_id).await
+    scan_result_for_handle(&state.paths, &handle, &run_id).await
 }
 
 async fn scan_result_for_handle(
+    paths: &AppPaths,
     handle: &ScanHandle,
     run_id: &str,
 ) -> Result<Option<ScanResult>, String> {
     if handle.is_persistent_only() {
+        if handle.progress().status.is_terminal() {
+            // Terminal handle caches do not retain a lease. Reopen read-only
+            // through the checked constructor for every compatibility read.
+            let store = ResultStore::open_existing_for_run(paths, run_id)
+                .await
+                .map_err(|error| error.to_string())?;
+            return store
+                .compatibility_result(run_id)
+                .await
+                .map_err(|error| error.to_string());
+        }
         if let Some(store) = handle.persistent_store() {
+            // Active scan stores hold a shared lease until finalization.
+            return store
+                .compatibility_result(run_id)
+                .await
+                .map_err(|error| error.to_string());
+        }
+        // A cached clone can be unavailable during a lock conflict. If the
+        // sidecar exists, do not turn that into a successful empty result:
+        // reopen through the checked read path and surface the error.
+        if paths.runs_dir().join(format!("{run_id}.sqlite")).is_file() {
+            let store = ResultStore::open_existing_for_run(paths, run_id)
+                .await
+                .map_err(|error| error.to_string())?;
             return store
                 .compatibility_result(run_id)
                 .await
@@ -485,9 +624,14 @@ async fn scan_result_for_handle(
 async fn persistent_store_for(state: &AppState, run_id: &str) -> Result<ResultStore, String> {
     let existing = {
         let scans = state.scans.lock().expect("scans lock");
-        scans
-            .get(run_id)
-            .and_then(|handle| handle.persistent_store())
+        scans.get(run_id).and_then(|handle| {
+            if handle.progress().status.is_terminal() {
+                // Do not use a terminal cached pool without a lease.
+                None
+            } else {
+                handle.persistent_store()
+            }
+        })
     };
     if let Some(store) = existing {
         return Ok(store);
@@ -503,6 +647,7 @@ fn begin_export(
     format: &str,
 ) -> Result<Arc<ExportControl>, String> {
     let control = Arc::new(ExportControl::new());
+    let _operation = state.run_operations.lock().expect("run operations lock");
     let mut jobs = state.exports.lock().expect("exports lock");
     if jobs
         .get(run_id)
@@ -510,12 +655,15 @@ fn begin_export(
     {
         return Err(format!("export already running for run: {run_id}"));
     }
+    let protection = RunProtectionGuard::try_new_for_paths(&state.paths, run_id)
+        .map_err(|error| error.to_string())?;
     jobs.insert(
         run_id.to_string(),
         ExportJob {
             control: control.clone(),
             format: format.to_string(),
             status: "running".into(),
+            protection: Some(protection),
         },
     );
     Ok(control)
@@ -528,7 +676,13 @@ fn finish_export(
     control: Arc<ExportControl>,
     status: &str,
 ) {
+    let _operation = state.run_operations.lock().expect("run operations lock");
     let mut jobs = state.exports.lock().expect("exports lock");
+    // The report has finished reading the sidecar. Release the lease before
+    // publishing the terminal status so subsequent retention can proceed.
+    if let Some(job) = jobs.remove(run_id) {
+        drop(job.protection);
+    }
     if jobs.len() >= 64 {
         jobs.retain(|id, job| {
             id == run_id || matches!(job.status.as_str(), "running" | "cancelling")
@@ -542,6 +696,7 @@ fn finish_export(
             control,
             format: format.to_string(),
             status: status.to_string(),
+            protection: None,
         },
     );
 }
@@ -619,6 +774,71 @@ async fn scan_run_summary(
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("unknown persisted run: {run_id}"))
+}
+
+#[tauri::command]
+async fn scan_runs_list(
+    state: State<'_, AppState>,
+    limit: usize,
+    offset: u64,
+) -> Result<Page<StoredScanRun>, String> {
+    ResultStore::list_persisted_runs(&state.paths, limit, offset)
+        .await
+        .map_err(|_| "failed to list persisted runs".to_string())
+}
+
+/// Delete one persisted sidecar. Active scans and in-flight exports are
+/// rejected; a finished handle is dropped first so its SQLite pool is released.
+#[tauri::command]
+fn scan_run_delete(state: State<'_, AppState>, run_id: String) -> Result<bool, String> {
+    // Keep export registration and retention pruning on the same operation
+    // lock; otherwise a new export could begin between the check and unlink.
+    let _operation = state.run_operations.lock().expect("run operations lock");
+    let handle = {
+        let mut scans = state.scans.lock().expect("scans lock");
+        if scans
+            .get(&run_id)
+            .is_some_and(|handle| !handle.progress().status.is_terminal())
+        {
+            return Err(format!("cannot delete active scan: {run_id}"));
+        }
+        scans.remove(&run_id)
+    };
+    let export_active = state
+        .exports
+        .lock()
+        .expect("exports lock")
+        .get(&run_id)
+        .is_some_and(|job| matches!(job.status.as_str(), "running" | "cancelling"));
+    if export_active {
+        if let Some(handle) = handle {
+            state
+                .scans
+                .lock()
+                .expect("scans lock")
+                .insert(run_id.clone(), handle);
+        }
+        return Err(format!("cannot delete run with active export: {run_id}"));
+    }
+
+    let result = ResultStore::delete_run(&state.paths, &run_id).map_err(|error| error.to_string());
+    if !matches!(&result, Ok(true)) {
+        if let Some(handle) = handle {
+            state
+                .scans
+                .lock()
+                .expect("scans lock")
+                .insert(run_id, handle);
+        }
+    }
+    result
+}
+
+/// Explicit retention pass for operators; the same policy is also applied at
+/// startup, after settings changes, and at the end of each core scan.
+#[tauri::command]
+fn scan_runs_prune(state: State<'_, AppState>) -> Result<PruneReport, String> {
+    prune_sidecars(&state)
 }
 
 #[tauri::command]
@@ -707,6 +927,33 @@ async fn scan_table_summaries_sorted(
 
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
+async fn scan_table_summaries_filtered(
+    state: State<'_, AppState>,
+    run_id: String,
+    table_id: Option<String>,
+    search: Option<String>,
+    status: Option<String>,
+    limit: usize,
+    offset: u64,
+    sort: Option<ResultSort>,
+) -> Result<Page<TableSummaryRecord>, String> {
+    let store = persistent_store_for(&state, &run_id).await?;
+    store
+        .table_summaries_filtered(
+            &run_id,
+            table_id.as_deref(),
+            search.as_deref(),
+            status.as_deref(),
+            limit,
+            offset,
+            sort,
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
 async fn scan_column_summaries_sorted(
     state: State<'_, AppState>,
     run_id: String,
@@ -753,6 +1000,37 @@ async fn scan_finding_samples_sorted(
             column_id.as_deref(),
             pii_type.as_deref(),
             search.as_deref(),
+            limit,
+            offset,
+            sort,
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn scan_finding_samples_filtered(
+    state: State<'_, AppState>,
+    run_id: String,
+    table_id: Option<String>,
+    column_id: Option<String>,
+    pii_type: Option<String>,
+    search: Option<String>,
+    min_confidence: Option<f64>,
+    limit: usize,
+    offset: u64,
+    sort: Option<ResultSort>,
+) -> Result<Page<FindingSampleRecord>, String> {
+    let store = persistent_store_for(&state, &run_id).await?;
+    store
+        .finding_samples_filtered(
+            &run_id,
+            table_id.as_deref(),
+            column_id.as_deref(),
+            pii_type.as_deref(),
+            search.as_deref(),
+            min_confidence,
             limit,
             offset,
             sort,
@@ -990,23 +1268,37 @@ async fn export_report(
 /// the OS default browser. No save dialog or raw PII export is involved.
 #[tauri::command]
 async fn open_html_report(state: State<'_, AppState>, run_id: String) -> Result<String, String> {
-    let source = report_source(&state, &run_id, "html").await?;
-    state.paths.ensure_dirs().map_err(|e| e.to_string())?;
-    let path = state.paths.runs_dir().join(format!(
-        "piiscan-report-{}.html",
-        uuid::Uuid::new_v4().simple()
-    ));
-    let parent = path
-        .parent()
-        .ok_or_else(|| "report destination has no parent directory".to_string())?;
-    let mut temp = private_temp_file(parent)?;
-    let control = ExportControl::new();
-    write_report(source, &run_id, "html", temp.as_file_mut(), &control)
-        .await
-        .map_err(|e| e.to_string())?;
-    persist_private(temp, &path)?;
-    open_path(&path)?;
-    Ok(path.to_string_lossy().into_owned())
+    // HTML opening also reads the sidecar. Register it as an export so run
+    // deletion and retention cannot remove the file underneath this read.
+    let control = begin_export(&state, &run_id, "html")?;
+    let result: Result<String, String> = async {
+        let source = report_source(&state, &run_id, "html").await?;
+        state.paths.ensure_dirs().map_err(|e| e.to_string())?;
+        let path = state.paths.runs_dir().join(format!(
+            "piiscan-report-{}.html",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let parent = path
+            .parent()
+            .ok_or_else(|| "report destination has no parent directory".to_string())?;
+        let mut temp = private_temp_file(parent)?;
+        write_report(source, &run_id, "html", temp.as_file_mut(), &control)
+            .await
+            .map_err(|e| e.to_string())?;
+        persist_private(temp, &path)?;
+        open_path(&path)?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+    .await;
+    let status = if control.is_cancelled() {
+        "cancelled"
+    } else if result.is_ok() {
+        "done"
+    } else {
+        "failed"
+    };
+    finish_export(&state, &run_id, "html", control, status);
+    result
 }
 
 fn selected_export_path(destination: &str, extension: &str) -> Result<PathBuf, String> {
@@ -1140,6 +1432,7 @@ mod scan_result_tests {
     use piiscan_core::db::{ConnectionConfig, DbKind, PoolCache};
     use piiscan_core::models::ModelManager;
     use piiscan_core::rules::RuleEngine;
+    use piiscan_core::scan::result_store::ResultStore;
     use piiscan_core::scan::{start_persistent_scan, ScanContext, ScanOptions};
     use std::sync::Arc;
     use std::time::Duration;
@@ -1186,7 +1479,7 @@ mod scan_result_tests {
         .expect("persistent scan must finish");
 
         assert!(handle.result().is_none());
-        let result = scan_result_for_handle(&handle, &run_id)
+        let result = scan_result_for_handle(&paths, &handle, &run_id)
             .await
             .expect("compatibility result")
             .expect("persistent compatibility snapshot");
@@ -1197,5 +1490,19 @@ mod scan_result_tests {
             .persistence_notes
             .iter()
             .any(|note| note.contains("bounded masked compatibility snapshot")));
+
+        // The terminal handle remains cached, but its store lease must have
+        // been released so retention/deletion is not disabled indefinitely.
+        let deleted = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match ResultStore::delete_run(&paths, &run_id) {
+                    Ok(removed) => return removed,
+                    Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+                }
+            }
+        })
+        .await
+        .expect("terminal handle must release its retention lease");
+        assert!(deleted, "the persisted sidecar should be deleted");
     }
 }

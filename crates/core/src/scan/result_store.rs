@@ -1,13 +1,18 @@
 //! SQLite sidecar result store for P1.
 //! Raw keys and cell values are never written to this store or its logs.
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{bail, Context as _, Result};
+use fs2::FileExt as _;
 use serde::{Deserialize, Serialize};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::Row as _;
 
-use crate::config::{create_dir_private, AppPaths};
+use crate::config::{create_dir_private, AppPaths, SidecarRetention};
 use crate::privacy::{redact_for_log, truncate_chars};
 use crate::rules::{Finding, PiiType, VerdictSource};
 
@@ -54,6 +59,24 @@ pub struct StoredScanRun {
     pub scan_options: ScanOptions,
     pub rule_version: String,
     pub coverage: ScanStats,
+}
+
+/// Outcome of a manual or automatic sidecar retention pass.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PruneReport {
+    pub removed_run_ids: Vec<String>,
+    pub removed_bytes: u64,
+    pub remaining_runs: usize,
+    pub remaining_bytes: u64,
+    pub failed_run_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct SidecarEntry {
+    run_id: String,
+    path: PathBuf,
+    modified: SystemTime,
+    size: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -150,6 +173,13 @@ pub struct TableProgressRecord {
 pub struct ResultStore {
     pool: SqlitePool,
     path: PathBuf,
+    /// Keeps a read-sidecar shared lock alive until the store is dropped.
+    /// Writer/scan leases are held separately by `RunProtectionGuard`, so a
+    /// finished handle does not retain this lock indefinitely.
+    _retention_lock: Option<Arc<File>>,
+    /// Stable lock inode path used to reacquire a lease when a cached handle
+    /// store is cloned after scan finalization released its original lease.
+    _retention_lock_path: Option<PathBuf>,
 }
 
 /// Internal event used by the streaming aggregator. It contains no raw value.
@@ -206,7 +236,12 @@ impl ResultStore {
         for statement in SCHEMA_STATEMENTS {
             sqlx::query(*statement).execute(&pool).await?;
         }
-        Ok(Self { pool, path })
+        Ok(Self {
+            pool,
+            path,
+            _retention_lock: None,
+            _retention_lock_path: None,
+        })
     }
 
     fn run_path(paths: &AppPaths, run_id: &str) -> Result<PathBuf> {
@@ -220,19 +255,130 @@ impl ResultStore {
         Ok(paths.runs_dir().join(format!("{run_id}.sqlite")))
     }
 
+    fn retention_lock_path(paths: &AppPaths, run_id: &str) -> Result<PathBuf> {
+        // Validate before constructing any path from an IPC-supplied run id.
+        Self::run_path(paths, run_id)?;
+        Ok(paths
+            .runs_dir()
+            .join(".locks")
+            .join(format!("{run_id}.lock")))
+    }
+
+    fn open_retention_lock_file(path: &Path) -> Result<File> {
+        if let Some(parent) = path.parent() {
+            create_dir_private(parent)?;
+        }
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path)
+            .with_context(|| format!("failed to open sidecar lock {}", path.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        Ok(file)
+    }
+
+    /// Open the stable per-run lock inode used by scans, exports, pruning and
+    /// deletion in every process sharing `PIISCAN_HOME`.
+    pub(crate) fn open_retention_lock(paths: &AppPaths, run_id: &str) -> Result<File> {
+        Self::open_retention_lock_file(&Self::retention_lock_path(paths, run_id)?)
+    }
+
+    /// Try to lock one run without waiting. `None` means another process or
+    /// handle currently owns the lock and the run must be left untouched.
+    fn try_lock_retention(paths: &AppPaths, run_id: &str) -> Result<Option<File>> {
+        let file = Self::open_retention_lock(paths, run_id)?;
+        match file.try_lock_exclusive() {
+            Ok(()) => Ok(Some(file)),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+            Err(error) => {
+                Err(error).with_context(|| format!("failed to lock sidecar for run {run_id}"))
+            }
+        }
+    }
+
     pub async fn open_for_run(paths: &AppPaths, run_id: &str) -> Result<Self> {
         paths.ensure_dirs()?;
-        Self::open(Self::run_path(paths, run_id)?).await
+        let path = Self::run_path(paths, run_id)?;
+        let lock = Self::open_retention_lock(paths, run_id)?;
+        lock.try_lock_shared()
+            .with_context(|| format!("could not lock result store for run {run_id}"))?;
+        let mut store = Self::open(path).await?;
+        store._retention_lock = Some(Arc::new(lock));
+        store._retention_lock_path = Some(Self::retention_lock_path(paths, run_id)?);
+        Ok(store)
+    }
+
+    /// Reacquire the shared lease on a cloned cached store. The lock path is
+    /// retained so this remains safe after finalization released the original
+    /// lease; a conflicting exclusive delete simply makes the clone unavailable.
+    pub(crate) fn ensure_retention_lock(&mut self) -> Result<()> {
+        if self._retention_lock.is_some() {
+            return Ok(());
+        }
+        let path = self
+            ._retention_lock_path
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("result store has no retention lock path"))?;
+        let lock = Self::open_retention_lock_file(path)?;
+        lock.try_lock_shared()
+            .with_context(|| format!("could not reacquire sidecar lock {}", path.display()))?;
+        if !self.path.is_file() {
+            bail!(
+                "result sidecar is no longer available: {}",
+                self.path.display()
+            );
+        }
+        self._retention_lock = Some(Arc::new(lock));
+        Ok(())
+    }
+
+    /// Open an existing sidecar read-only. Unlike `open`, this never creates a
+    /// file, changes permissions, or executes schema DDL.
+    async fn open_read_only(path: PathBuf) -> Result<Self> {
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .read_only(true)
+            .create_if_missing(false);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await?;
+        Ok(Self {
+            pool,
+            path,
+            _retention_lock: None,
+            _retention_lock_path: None,
+        })
+    }
+
+    /// Release this store's shared lease. The scan calls this after final
+    /// aggregation so a finished handle cache does not disable retention.
+    pub(crate) fn release_retention_lock(&mut self) {
+        self._retention_lock = None;
     }
 
     /// Open an existing run without creating a sidecar for an unknown ID.
     /// This is used by read-only Tauri queries after a handle has been evicted.
     pub async fn open_existing_for_run(paths: &AppPaths, run_id: &str) -> Result<Self> {
         let path = Self::run_path(paths, run_id)?;
+        // A read must share the same lock protocol as scans/exports. An
+        // exclusive delete/prune therefore cannot unlink the sidecar while
+        // this store (or one of its clones) is in use.
+        let lock = Self::open_retention_lock(paths, run_id)?;
+        lock.try_lock_shared()
+            .with_context(|| format!("could not lock persisted run {run_id} for reading"))?;
         if !path.is_file() {
             bail!("unknown persisted run: {run_id}");
         }
-        let store = Self::open(path).await?;
+        let mut store = Self::open_read_only(path).await?;
+        store._retention_lock = Some(Arc::new(lock));
+        store._retention_lock_path = Some(Self::retention_lock_path(paths, run_id)?);
         let row = sqlx::query("SELECT scan_id FROM scan_runs WHERE scan_id=?1")
             .bind(run_id)
             .fetch_optional(&store.pool)
@@ -551,6 +697,448 @@ impl ResultStore {
         Ok(Some(ScanResult { summary, tables }))
     }
 
+    /// List existing run sidecars in run-ID (file-name) order.
+    /// Invalid or corrupt sidecar content is skipped, but lock, filesystem, and
+    /// unexpected SQLite errors are returned instead of producing a silently
+    /// incomplete page. This method never creates a result sidecar.
+    pub async fn list_persisted_runs(
+        paths: &AppPaths,
+        limit: usize,
+        offset: u64,
+    ) -> Result<Page<StoredScanRun>> {
+        let limit = page_limit(limit);
+        let entries = match std::fs::read_dir(paths.runs_dir()) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Page::from_rows(Vec::new(), limit, offset));
+            }
+            Err(_) => bail!("unable to list persisted runs"),
+        };
+        let mut sidecars = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|_| anyhow::anyhow!("unable to list persisted runs"))?;
+            let path = entry.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("sqlite") {
+                continue;
+            }
+            let file_type = entry
+                .file_type()
+                .map_err(|_| anyhow::anyhow!("unable to inspect persisted run entry"))?;
+            if !file_type.is_file() {
+                continue;
+            }
+            let Some(run_id) = path
+                .file_stem()
+                .and_then(|value| value.to_str())
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            // Use the same run-ID validation as open_for_run/open_existing_for_run.
+            if Self::run_path(paths, &run_id).is_err() {
+                continue;
+            }
+            sidecars.push(run_id);
+        }
+        sidecars.sort();
+
+        // Stop after limit + 1 valid runs so the returned page remains bounded.
+        // Offset applies to valid runs, not to skipped/corrupt files.
+        let mut items = Vec::with_capacity(limit + 1);
+        let mut valid_index = 0u64;
+        for run_id in sidecars {
+            let Some(run) = Self::read_sidecar_run(paths, &run_id).await? else {
+                continue;
+            };
+            if valid_index < offset {
+                valid_index += 1;
+                continue;
+            }
+            items.push(run);
+            valid_index += 1;
+            if items.len() > limit {
+                break;
+            }
+        }
+        Ok(Page::from_rows(items, limit, offset))
+    }
+
+    fn sidecar_companions(path: &Path) -> [PathBuf; 3] {
+        let base = path.as_os_str();
+        let mut wal = base.to_os_string();
+        wal.push("-wal");
+        let mut shm = base.to_os_string();
+        shm.push("-shm");
+        let mut journal = base.to_os_string();
+        journal.push("-journal");
+        [
+            PathBuf::from(wal),
+            PathBuf::from(shm),
+            PathBuf::from(journal),
+        ]
+    }
+
+    fn validate_sidecar_companions(path: &Path) -> Result<()> {
+        for companion in Self::sidecar_companions(path) {
+            match std::fs::symlink_metadata(&companion) {
+                Ok(meta) if meta.file_type().is_file() || meta.file_type().is_symlink() => {
+                    // Symlinks are removed as links, never followed.
+                }
+                Ok(_) => {
+                    bail!(
+                        "refusing to delete non-file sidecar companion: {}",
+                        companion.display()
+                    );
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!("failed to inspect sidecar file {}", companion.display())
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn remove_sidecar_companions(path: &Path) -> Result<()> {
+        for companion in Self::sidecar_companions(path) {
+            match std::fs::remove_file(&companion) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!("failed to delete sidecar file {}", companion.display())
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn remove_sidecar_files(path: &Path) -> Result<()> {
+        // Validate the main file and every companion before unlinking anything.
+        // In particular, a directory named `<run>.sqlite-wal` must not cause
+        // the main database to be deleted before the command returns an error.
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if !meta.file_type().is_file() => {
+                bail!(
+                    "refusing to delete non-regular sidecar file: {}",
+                    path.display()
+                );
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("sidecar metadata unavailable: {}", path.display()));
+            }
+        }
+        Self::validate_sidecar_companions(path)?;
+        // Remove the main database first. If that unlink fails, every WAL/SHM/
+        // journal companion is still present. If a companion unlink fails
+        // afterward, the remaining files are orphaned and a later delete_run
+        // call (which accepts a missing main) can finish the cleanup safely.
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("failed to delete sidecar file {}", path.display()));
+            }
+        }
+        Self::remove_sidecar_companions(path)?;
+        Ok(())
+    }
+
+    /// Delete a persisted run sidecar (plus SQLite WAL/SHM/journal companions)
+    /// for a validated run id. Returns `false` when no main sidecar exists;
+    /// orphaned companions are still cleaned up. The caller must ensure no
+    /// active scan/export is using the run.
+    pub fn delete_run(paths: &AppPaths, run_id: &str) -> Result<bool> {
+        let path = Self::run_path(paths, run_id)?;
+        // Serialize with lease creation/removal so a new reader cannot register
+        // between the caller's protection check and this unlink.
+        let _operation = super::retention_operation_lock()
+            .lock()
+            .expect("retention operation lock");
+        if super::retention_protected_run_ids().contains(run_id) {
+            bail!("cannot delete actively protected run sidecar: {run_id}");
+        }
+        let _lock = match Self::try_lock_retention(paths, run_id)? {
+            Some(file) => file,
+            None => bail!("cannot delete active run sidecar: {run_id}"),
+        };
+        let existed = match std::fs::symlink_metadata(&path) {
+            Ok(meta) => {
+                if !meta.file_type().is_file() {
+                    bail!("refusing to delete non-regular sidecar file for run {run_id}");
+                }
+                true
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("failed to inspect sidecar for run {run_id}"));
+            }
+        };
+        Self::remove_sidecar_files(&path)?;
+        Ok(existed)
+    }
+
+    fn collect_sidecars(paths: &AppPaths) -> Result<Vec<SidecarEntry>> {
+        let entries = match std::fs::read_dir(paths.runs_dir()) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(_) => bail!("unable to list sidecar files"),
+        };
+        let mut sidecars = Vec::new();
+        for entry in entries {
+            let entry =
+                entry.map_err(|error| anyhow::anyhow!("unable to list sidecar files: {error}"))?;
+            let path = entry.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("sqlite") {
+                continue;
+            }
+            // DirEntry::file_type does not follow symlinks: only regular files.
+            let file_type = entry
+                .file_type()
+                .map_err(|error| anyhow::anyhow!("unable to inspect sidecar entry: {error}"))?;
+            if !file_type.is_file() {
+                continue;
+            }
+            let Some(run_id) = path
+                .file_stem()
+                .and_then(|value| value.to_str())
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            if Self::run_path(paths, &run_id).is_err() {
+                continue;
+            }
+            let meta = match std::fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("failed to inspect sidecar {}", path.display()));
+                }
+            };
+            if !meta.file_type().is_file() {
+                continue;
+            }
+            let modified = meta
+                .modified()
+                .map_err(|error| anyhow::anyhow!("unable to read sidecar mtime: {error}"))?;
+            let mut size = meta.len();
+            for companion in Self::sidecar_companions(&path) {
+                match std::fs::symlink_metadata(&companion) {
+                    Ok(meta) if meta.file_type().is_file() => {
+                        size = size.saturating_add(meta.len());
+                    }
+                    Ok(_) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        return Err(error).with_context(|| {
+                            format!(
+                                "failed to inspect sidecar companion {}",
+                                companion.display()
+                            )
+                        });
+                    }
+                }
+            }
+            sidecars.push(SidecarEntry {
+                run_id,
+                path,
+                modified,
+                size,
+            });
+        }
+        sidecars.sort_by(|left, right| {
+            left.modified
+                .cmp(&right.modified)
+                .then_with(|| left.run_id.cmp(&right.run_id))
+        });
+        Ok(sidecars)
+    }
+
+    fn delete_sidecar_entry(
+        entry: &SidecarEntry,
+        report: &mut PruneReport,
+        failed: &mut HashSet<String>,
+    ) -> bool {
+        match Self::remove_sidecar_files(&entry.path) {
+            Ok(()) => {
+                report.removed_run_ids.push(entry.run_id.clone());
+                report.removed_bytes = report.removed_bytes.saturating_add(entry.size);
+                true
+            }
+            Err(_) => {
+                if failed.insert(entry.run_id.clone()) {
+                    report.failed_run_ids.push(entry.run_id.clone());
+                }
+                false
+            }
+        }
+    }
+
+    /// Apply the sidecar retention policy to `runs/*.sqlite`.
+    /// Policy dimensions with a zero value are disabled. Oldest sidecars are
+    /// removed first; `protected` run ids (active scans, in-flight exports)
+    /// are never deleted. Only regular files directly under `runs/` with
+    /// valid run-id names are considered; reports and unrelated files are
+    /// left untouched.
+    pub fn prune_runs(
+        paths: &AppPaths,
+        policy: &SidecarRetention,
+        protected: &HashSet<String>,
+    ) -> Result<PruneReport> {
+        // Lease creation/removal uses the same lock. Once acquired, the
+        // protection snapshot cannot change underneath filesystem pruning;
+        // refresh it as well to cover a lease created after the caller took
+        // its initial snapshot.
+        let _operation = super::retention_operation_lock()
+            .lock()
+            .expect("retention operation lock");
+        let mut protected = protected.clone();
+        protected.extend(super::retention_protected_run_ids());
+        let mut remaining = Self::collect_sidecars(paths)?;
+        // Hold a deletion lock for every candidate before unlinking anything.
+        // A lock owned by another process is treated as protected, not as a
+        // pruning failure; lock acquisition errors fail the whole pass closed.
+        let mut deletion_locks: HashMap<String, File> = HashMap::new();
+        for entry in &remaining {
+            if protected.contains(&entry.run_id) {
+                continue;
+            }
+            match Self::try_lock_retention(paths, &entry.run_id)? {
+                Some(file) => {
+                    deletion_locks.insert(entry.run_id.clone(), file);
+                }
+                None => {
+                    protected.insert(entry.run_id.clone());
+                }
+            }
+        }
+        let mut failed: HashSet<String> = HashSet::new();
+        let mut report = PruneReport::default();
+
+        // 1) Age-based pruning.
+        if policy.retention_days > 0 {
+            let max_age = Duration::from_secs(policy.retention_days.saturating_mul(86_400));
+            let now = SystemTime::now();
+            let mut kept = Vec::with_capacity(remaining.len());
+            for entry in remaining {
+                let expired = now
+                    .duration_since(entry.modified)
+                    .map(|age| age >= max_age)
+                    .unwrap_or(false);
+                if expired && !protected.contains(&entry.run_id) {
+                    if !Self::delete_sidecar_entry(&entry, &mut report, &mut failed) {
+                        kept.push(entry);
+                    }
+                } else {
+                    kept.push(entry);
+                }
+            }
+            remaining = kept;
+        }
+
+        // 2) Count cap (oldest first).
+        if policy.max_runs > 0 {
+            while remaining.len() > policy.max_runs {
+                let Some(position) = remaining.iter().position(|entry| {
+                    !protected.contains(&entry.run_id) && !failed.contains(&entry.run_id)
+                }) else {
+                    break;
+                };
+                let entry = remaining.remove(position);
+                if !Self::delete_sidecar_entry(&entry, &mut report, &mut failed) {
+                    remaining.insert(position, entry);
+                }
+            }
+        }
+
+        // 3) Byte cap (oldest first).
+        if policy.max_bytes > 0 {
+            let mut total: u64 = remaining.iter().map(|entry| entry.size).sum();
+            while total > policy.max_bytes {
+                let Some(position) = remaining.iter().position(|entry| {
+                    !protected.contains(&entry.run_id) && !failed.contains(&entry.run_id)
+                }) else {
+                    break;
+                };
+                let entry = remaining.remove(position);
+                if Self::delete_sidecar_entry(&entry, &mut report, &mut failed) {
+                    total = total.saturating_sub(entry.size);
+                } else {
+                    remaining.insert(position, entry);
+                }
+            }
+        }
+
+        report.remaining_runs = remaining.len();
+        report.remaining_bytes = remaining.iter().map(|entry| entry.size).sum();
+        Ok(report)
+    }
+
+    /// Corrupt content is safe to omit from a listing, but transient lock and
+    /// I/O failures must remain visible to the caller.
+    fn skippable_sidecar_error(error: &anyhow::Error) -> bool {
+        if error.downcast_ref::<serde_json::Error>().is_some() {
+            return true;
+        }
+        match error.downcast_ref::<sqlx::Error>() {
+            Some(sqlx::Error::Database(database_error)) => {
+                let message = database_error.message().to_ascii_lowercase();
+                message.contains("file is not a database")
+                    || message.contains("malformed")
+                    || message.contains("no such table")
+                    || message.contains("no such column")
+            }
+            _ => false,
+        }
+    }
+
+    async fn read_sidecar_run(paths: &AppPaths, run_id: &str) -> Result<Option<StoredScanRun>> {
+        let path = Self::run_path(paths, run_id)?;
+        let lock = Self::open_retention_lock(paths, run_id)
+            .with_context(|| format!("failed to open lock for persisted run {run_id}"))?;
+        lock.try_lock_shared()
+            .with_context(|| format!("could not lock persisted run {run_id} for listing"))?;
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_file() => {}
+            Ok(_) => return Ok(None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("failed to inspect persisted run {run_id}"));
+            }
+        }
+        let mut store = match Self::open_read_only(path).await {
+            Ok(store) => store,
+            Err(error) if Self::skippable_sidecar_error(&error) => return Ok(None),
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("failed to open persisted run {run_id}"));
+            }
+        };
+        store._retention_lock = Some(Arc::new(lock));
+        store._retention_lock_path = Some(Self::retention_lock_path(paths, run_id)?);
+        let result = store.get_run(run_id).await;
+        store.pool.close().await;
+        match result {
+            Ok(Some(run)) if run.summary.run_id == run_id => Ok(Some(run)),
+            Ok(_) => Ok(None),
+            Err(error) if Self::skippable_sidecar_error(&error) => Ok(None),
+            Err(error) => {
+                Err(error).with_context(|| format!("failed to read persisted run {run_id}"))
+            }
+        }
+    }
+
     pub async fn list_runs(&self, limit: usize, offset: u64) -> Result<Page<StoredScanRun>> {
         let limit = page_limit(limit);
         let rows = sqlx::query(
@@ -593,6 +1181,21 @@ impl ResultStore {
         offset: u64,
         sort: Option<ResultSort>,
     ) -> Result<Page<TableSummaryRecord>> {
+        self.table_summaries_filtered(run_id, table_id, None, None, limit, offset, sort)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn table_summaries_filtered(
+        &self,
+        run_id: &str,
+        table_id: Option<&str>,
+        search: Option<&str>,
+        status: Option<&str>,
+        limit: usize,
+        offset: u64,
+        sort: Option<ResultSort>,
+    ) -> Result<Page<TableSummaryRecord>> {
         let limit = page_limit(limit);
         let order = order_by(
             sort.as_ref(),
@@ -607,30 +1210,29 @@ impl ResultStore {
             ],
             "table_id",
         )?;
-        let sql = if table_id.is_some() {
-            format!(
-                "SELECT scan_id, table_id, schema_name, table_name, status, rows_fetched,
-                        rows_sampled, rows_analyzed, total_findings, affected_rows,
-                        risk_summary, error, checkpoint
-                 FROM table_summary WHERE scan_id=?1 AND table_id=?2
-                 ORDER BY {order}, table_id ASC LIMIT ?3 OFFSET ?4"
-            )
-        } else {
-            format!(
-                "SELECT scan_id, table_id, schema_name, table_name, status, rows_fetched,
-                        rows_sampled, rows_analyzed, total_findings, affected_rows,
-                        risk_summary, error, checkpoint
-                 FROM table_summary WHERE scan_id=?1
-                 ORDER BY {order}, table_id ASC LIMIT ?2 OFFSET ?3"
-            )
-        };
+        let sql = format!(
+            "SELECT scan_id, table_id, schema_name, table_name, status, rows_fetched,
+                    rows_sampled, rows_analyzed, total_findings, affected_rows,
+                    risk_summary, error, checkpoint
+             FROM table_summary
+             WHERE scan_id=?1
+               AND (?2 IS NULL OR table_id=?2)
+               AND (?3 IS NULL OR instr(lower(table_id), lower(?3)) > 0
+                             OR instr(lower(schema_name), lower(?3)) > 0
+                             OR instr(lower(table_name), lower(?3)) > 0)
+               AND (?4 IS NULL OR status=?4)
+             ORDER BY {order}, table_id ASC LIMIT ?5 OFFSET ?6"
+        );
         // `order` is selected only from the fixed allowlist in `order_by`.
-        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(run_id);
-        if let Some(id) = table_id {
-            query = query.bind(id);
-        }
-        query = query.bind(limit as i64 + 1).bind(offset as i64);
-        let rows = query.fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(run_id)
+            .bind(table_id)
+            .bind(search)
+            .bind(status)
+            .bind(limit as i64 + 1)
+            .bind(offset as i64)
+            .fetch_all(&self.pool)
+            .await?;
         let items = rows
             .into_iter()
             .map(|row| {
@@ -761,6 +1363,25 @@ impl ResultStore {
         offset: u64,
         sort: Option<ResultSort>,
     ) -> Result<Page<FindingSampleRecord>> {
+        self.finding_samples_filtered(
+            run_id, table_id, column_id, pii_type, search, None, limit, offset, sort,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn finding_samples_filtered(
+        &self,
+        run_id: &str,
+        table_id: Option<&str>,
+        column_id: Option<&str>,
+        pii_type: Option<&str>,
+        search: Option<&str>,
+        min_confidence: Option<f64>,
+        limit: usize,
+        offset: u64,
+        sort: Option<ResultSort>,
+    ) -> Result<Page<FindingSampleRecord>> {
         let limit = page_limit(limit);
         let order = order_by(
             sort.as_ref(),
@@ -794,7 +1415,8 @@ impl ResultStore {
                AND (?3 IS NULL OR column_id=?3)
                AND (?4 IS NULL OR pii_type=?4)
                AND (?5 IS NULL OR masked_value LIKE ?5 OR evidence LIKE ?5)
-             ORDER BY {order}, id ASC LIMIT ?6 OFFSET ?7"
+               AND (?6 IS NULL OR confidence>=?6)
+             ORDER BY {order}, id ASC LIMIT ?7 OFFSET ?8"
         );
         let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(run_id)
@@ -802,6 +1424,7 @@ impl ResultStore {
             .bind(column_id)
             .bind(pii_type)
             .bind(search.map(|s| format!("%{s}%")))
+            .bind(min_confidence)
             .bind(limit as i64 + 1)
             .bind(offset as i64)
             .fetch_all(&self.pool)

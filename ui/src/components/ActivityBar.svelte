@@ -4,8 +4,10 @@ import { t } from '../lib/i18n';
 import Icon from './Icon.svelte';
 
 const items: { view: ActivityView; icon: string; label: string }[] = [
-  { view: 'connections', icon: 'database', label: 'connections' },
+  { view: 'overview', icon: 'database', label: 'overview' },
+  { view: 'connections', icon: 'folder', label: 'connections' },
   { view: 'scan', icon: 'search', label: 'scan' },
+  { view: 'progress', icon: 'bolt', label: 'scan_progress' },
   { view: 'results', icon: 'chart', label: 'results' },
 ];
 </script>

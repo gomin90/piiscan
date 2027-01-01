@@ -31,6 +31,11 @@ function num(v: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+function nonNegativeInt(v: string): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0;
+}
+
 function setBackend(value: string): void {
   set(
     'llm_backend',
@@ -78,6 +83,17 @@ function modelPlaceholder(backend: string): string {
       </label>
     </div>
 
+    <div class="section-title">{t(store.lang, 'appearance')}</div>
+    <div class="card" style="max-width:640px">
+      <label class="field">{t(store.lang, 'theme')}
+        <select class="input" value={draft.theme ?? 'dark'}
+          onchange={(e) => set('theme', e.currentTarget.value === 'light' ? 'light' : 'dark')}>
+          <option value="dark">{t(store.lang, 'theme_dark')}</option>
+          <option value="light">{t(store.lang, 'theme_light')}</option>
+        </select>
+      </label>
+    </div>
+
     <div class="section-title">{t(store.lang, 'scan_options')}</div>
     <div class="card" style="max-width:640px">
       <label class="field">{t(store.lang, 'batch_size')}
@@ -98,8 +114,25 @@ function modelPlaceholder(backend: string): string {
     <div class="card" style="max-width:640px">
       <label class="field">{t(store.lang, 'keep_detail_hits')}
         <input class="input" type="number" min="0" value={draft.keep_detail_hits}
-          oninput={(e) => set('keep_detail_hits', num(e.currentTarget.value))} />
+          oninput={(e) => set('keep_detail_hits', nonNegativeInt(e.currentTarget.value))} />
       </label>
+      <label class="field">{t(store.lang, 'keep_detail_samples')}
+        <input class="input" type="number" min="0" value={draft.keep_detail_samples}
+          oninput={(e) => set('keep_detail_samples', nonNegativeInt(e.currentTarget.value))} />
+      </label>
+      <label class="field">{t(store.lang, 'sidecar_retention_days')}
+        <input class="input" type="number" min="0" value={draft.sidecar_retention_days}
+          oninput={(e) => set('sidecar_retention_days', nonNegativeInt(e.currentTarget.value))} />
+      </label>
+      <label class="field">{t(store.lang, 'sidecar_max_runs')}
+        <input class="input" type="number" min="0" value={draft.sidecar_max_runs}
+          oninput={(e) => set('sidecar_max_runs', nonNegativeInt(e.currentTarget.value))} />
+      </label>
+      <label class="field">{t(store.lang, 'sidecar_max_bytes')}
+        <input class="input" type="number" min="0" value={draft.sidecar_max_bytes}
+          oninput={(e) => set('sidecar_max_bytes', nonNegativeInt(e.currentTarget.value))} />
+      </label>
+      <p class="dim">{t(store.lang, 'sidecar_retention_hint')}</p>
     </div>
 
     <div class="section-title">{t(store.lang, 'external_llm')}</div>

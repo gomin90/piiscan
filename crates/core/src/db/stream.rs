@@ -158,9 +158,16 @@ impl TableReader {
         self.source
             .columns
             .iter()
-            .map(|c| {
+            .enumerate()
+            .map(|(index, c)| {
                 let q = self.source.kind.quote_ident(&c.name);
-                format!("{} AS {}", self.source.kind.cast_text(&q), q)
+                // Do not reuse the base column name as the cast alias: ORDER BY
+                // would then sort the text alias instead of the typed key.
+                let alias = self
+                    .source
+                    .kind
+                    .quote_ident(&format!("__piiscan_col_{index}"));
+                format!("{} AS {}", self.source.kind.cast_text(&q), alias)
             })
             .collect::<Vec<_>>()
             .join(", ")
@@ -211,20 +218,22 @@ impl TableReader {
         let col_sql = self.select_cols();
         let qname = qualified_name(self.source.kind, &self.source.schema, &self.source.table);
         let order = self.order_sql()?;
+        let limit = self.source.kind.placeholder(1);
         if self.key_columns.is_empty() {
+            let offset = self.source.kind.placeholder(2);
             Ok(format!(
-                "SELECT {col_sql} FROM {qname} ORDER BY {order} LIMIT $1 OFFSET $2"
+                "SELECT {col_sql} FROM {qname} ORDER BY {order} LIMIT {limit} OFFSET {offset}"
             ))
         } else {
             Ok(format!(
-                "SELECT {col_sql} FROM {qname} ORDER BY {order} LIMIT $1"
+                "SELECT {col_sql} FROM {qname} ORDER BY {order} LIMIT {limit}"
             ))
         }
     }
 
-    /// Lexicographic keyset predicate expanded into portable comparisons:
-    /// `(k1 > $1) OR (k1 = $1 AND k2 > $2) ...`. Bindings are generated in
-    /// exactly the same branch order by `cursor_bindings`.
+    /// Lexicographic keyset predicate expanded into portable comparisons with
+    /// native placeholders. Bindings are generated in exactly the same branch
+    /// order by `cursor_bindings`.
     fn build_sql(&self) -> Result<String> {
         if self.key_columns.is_empty() {
             return self.build_first_sql();
@@ -242,15 +251,18 @@ impl TableReader {
         for i in 0..keys.len() {
             let mut parts = Vec::with_capacity(i + 1);
             for key in keys.iter().take(i) {
-                parts.push(format!("{key} = ${placeholder}"));
+                let bind = self.source.kind.placeholder(placeholder);
+                parts.push(format!("{key} = {bind}"));
                 placeholder += 1;
             }
-            parts.push(format!("{} > ${placeholder}", keys[i]));
+            let bind = self.source.kind.placeholder(placeholder);
+            parts.push(format!("{} > {bind}", keys[i]));
             placeholder += 1;
             predicates.push(format!("({})", parts.join(" AND ")));
         }
+        let limit = self.source.kind.placeholder(placeholder);
         Ok(format!(
-            "SELECT {col_sql} FROM {qname} WHERE {} ORDER BY {order} LIMIT ${placeholder}",
+            "SELECT {col_sql} FROM {qname} WHERE {} ORDER BY {order} LIMIT {limit}",
             predicates.join(" OR ")
         ))
     }

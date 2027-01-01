@@ -82,18 +82,11 @@ async function exportReport(format: ExportFormat): Promise<void> {
     const destination = await api.chooseExportPath(format);
     if (!destination) return;
     const path = await api.exportReport(runId, format, destination);
-    const label =
-      format === 'html'
-        ? 'HTML'
-        : format === 'jsonl'
-          ? 'JSONL'
-          : format === 'csv_masked'
-            ? '마스킹 CSV'
-            : '원본 PII CSV';
-    exportMessage = `${label} 저장: ${path}`;
+    store.recordSavedReport({ runId, format, path, timestamp: new Date().toISOString() });
+    exportMessage = `${t(store.lang, 'report_saved')}: ${path}`;
     store.info(exportMessage);
   } catch (e) {
-    exportMessage = `저장 실패: ${e instanceof Error ? e.message : String(e)}`;
+    exportMessage = `${t(store.lang, 'export_failed')}: ${e instanceof Error ? e.message : String(e)}`;
     store.error(e, 'export_report');
   } finally {
     exporting = false;
@@ -105,10 +98,10 @@ async function cancelExport(): Promise<void> {
   if (!runId || !exporting) return;
   try {
     await api.exportCancel(runId);
-    exportMessage = '내보내기 취소 요청';
+    exportMessage = t(store.lang, 'export_cancel_requested');
     store.info(exportMessage);
   } catch (e) {
-    exportMessage = `취소 실패: ${e instanceof Error ? e.message : String(e)}`;
+    exportMessage = `${t(store.lang, 'export_failed')}: ${e instanceof Error ? e.message : String(e)}`;
     store.error(e, 'export_cancel');
   }
 }
@@ -120,10 +113,10 @@ async function openHtmlReport(): Promise<void> {
   exportMessage = null;
   try {
     const path = await api.openHtmlReport(runId);
-    exportMessage = `HTML 보고서 열기: ${path}`;
+    exportMessage = `${t(store.lang, 'report_opened')}: ${path}`;
     store.info(exportMessage);
   } catch (e) {
-    exportMessage = `HTML 열기 실패: ${e instanceof Error ? e.message : String(e)}`;
+    exportMessage = `${t(store.lang, 'export_failed')}: ${e instanceof Error ? e.message : String(e)}`;
     store.error(e, 'open_html_report');
   } finally {
     opening = false;
@@ -203,13 +196,13 @@ const firstOpen = $derived(
           {t(store.lang, 'export_csv')}
         </button>
         <button class="btn btn-sm" disabled={!exporting || store.devMock} onclick={() => void cancelExport()}>
-          내보내기 취소
+          {t(store.lang, 'cancel_export')}
         </button>
       </div>
     </div>
     <div class="dim export-privacy-note">{t(store.lang, 'export_privacy_note')}</div>
     {#if store.devMock}
-      <div class="dim">Tauri 데스크톱에서 HTML/CSV 파일을 저장할 수 있습니다.</div>
+      <div class="dim">{t(store.lang, 'dev_export_unavailable')}</div>
     {/if}
     {#if exportMessage}
       <div class="export-message">{exportMessage}</div>
@@ -279,11 +272,14 @@ const firstOpen = $derived(
           {#if tbl.pagination_note}
             <div class="dim">{tbl.pagination_note}</div>
           {/if}
+          {#if tbl.findings.length > 100 || (tbl.row_analysis?.length ?? 0) > 100 || tbl.meta_risks.length > 100}
+            <div class="warn-box">{t(store.lang, 'legacy_detail_capped')}</div>
+          {/if}
           {#if tbl.error}
             <div class="error-box"><Icon name="warning" size={12} /> {tbl.error}</div>
           {/if}
           {#if tbl.findings.length > 0}
-            {#each tbl.findings as f}
+            {#each tbl.findings.slice(0, 100) as f}
               <div class="finding-line finding-detail">
                 <div>
                   <strong>{tbl.schema}.{tbl.table}</strong> · {t(store.lang, 'rows')} {f.row_no}
@@ -305,7 +301,7 @@ const firstOpen = $derived(
           {/if}
           {#if tbl.row_analysis && tbl.row_analysis.length > 0}
             <div class="section-title">{t(store.lang, 'row_analysis')}</div>
-            {#each tbl.row_analysis as row}
+            {#each tbl.row_analysis.slice(0, 100) as row}
               <div class="finding-line">
                 {t(store.lang, 'rows')} {row.row_no}
                 {#if row.has_direct_identifier}
@@ -326,7 +322,7 @@ const firstOpen = $derived(
           {/if}
           {#if tbl.meta_risks.length > 0}
             <div class="section-title">{t(store.lang, 'meta_risks')}</div>
-            {#each tbl.meta_risks as m}
+            {#each tbl.meta_risks.slice(0, 100) as m}
               <div class="finding-line">
                 {m.column} · <strong>{m.pii_type}</strong>
                 ({(m.confidence * 100).toFixed(0)}%, {m.reason})

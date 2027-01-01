@@ -5,8 +5,10 @@ pub mod planner;
 pub mod result_store;
 pub mod row_analysis;
 pub mod table_scan;
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
@@ -232,6 +234,114 @@ struct ScanInner {
     persistent_only: AtomicBool,
 }
 
+/// Reference-counted, process-local sidecar protection. A scan worker and an
+/// export can protect the same run independently; dropping one lease must not
+/// make the other lease unsafe.
+static RETENTION_PROTECTIONS: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+static RETENTION_OPERATION_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+pub(crate) fn retention_operation_lock() -> &'static Mutex<()> {
+    RETENTION_OPERATION_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn retention_protections() -> &'static Mutex<HashMap<String, usize>> {
+    RETENTION_PROTECTIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn register_retention_protection(run_id: &str) {
+    let mut protections = retention_protections()
+        .lock()
+        .expect("retention protections lock");
+    *protections.entry(run_id.to_string()).or_insert(0) += 1;
+}
+
+fn unregister_retention_protection(run_id: &str) {
+    let mut protections = retention_protections()
+        .lock()
+        .expect("retention protections lock");
+    if let Some(count) = protections.get(run_id).copied() {
+        if count <= 1 {
+            protections.remove(run_id);
+        } else {
+            protections.insert(run_id.to_string(), count - 1);
+        }
+    }
+}
+
+/// RAII lease for a run that must not be removed by automatic retention.
+/// Finished scans do not need a lease merely because their handle remains in
+/// the app's bounded handle cache; active workers and in-flight exports do.
+#[must_use]
+pub struct RunProtectionGuard {
+    run_id: String,
+    /// Keep the OS lock file open until the lease ends. The file itself is
+    /// deliberately retained; unlinking a locked inode can let waiters open
+    /// different inodes and defeat mutual exclusion.
+    lock_file: Option<File>,
+}
+
+impl RunProtectionGuard {
+    fn build(run_id: &str, lock_file: Option<File>) -> Self {
+        let _operation = retention_operation_lock()
+            .lock()
+            .expect("retention operation lock");
+        register_retention_protection(run_id);
+        Self {
+            run_id: run_id.to_string(),
+            lock_file,
+        }
+    }
+
+    /// In-process lease for tests or callers that already serialize access.
+    /// Use `new_for_paths` when another process may prune the same directory.
+    pub fn new(run_id: &str) -> Self {
+        Self::build(run_id, None)
+    }
+
+    /// Acquire a shared cross-process sidecar lock without waiting. Scans,
+    /// exports and readers may hold shared leases concurrently; delete/prune
+    /// require an exclusive lock. Lock files are released by the OS when a
+    /// process exits. A conflicting exclusive operation returns an error.
+    pub fn new_for_paths(paths: &crate::config::AppPaths, run_id: &str) -> anyhow::Result<Self> {
+        Self::try_new_for_paths(paths, run_id)
+    }
+
+    /// Non-blocking variant for GUI exports: an active exclusive lock is an
+    /// error rather than a reason to hold the app's operation mutex while
+    /// waiting. Shared scan/export/read leases remain compatible.
+    pub fn try_new_for_paths(
+        paths: &crate::config::AppPaths,
+        run_id: &str,
+    ) -> anyhow::Result<Self> {
+        let file = result_store::ResultStore::open_retention_lock(paths, run_id)?;
+        file.try_lock_shared()
+            .map_err(|error| anyhow::anyhow!("run sidecar is locked: {run_id}: {error}"))?;
+        Ok(Self::build(run_id, Some(file)))
+    }
+}
+
+impl Drop for RunProtectionGuard {
+    fn drop(&mut self) {
+        let _operation = retention_operation_lock()
+            .lock()
+            .expect("retention operation lock");
+        unregister_retention_protection(&self.run_id);
+        // Close while holding the operation lock, after unregistering. This
+        // releases the OS lock without unlinking the shared lock inode.
+        drop(self.lock_file.take());
+    }
+}
+
+/// Current process-local leases, including scans and GUI exports.
+pub fn retention_protected_run_ids() -> HashSet<String> {
+    retention_protections()
+        .lock()
+        .expect("retention protections lock")
+        .keys()
+        .cloned()
+        .collect()
+}
+
 /// Options for one scan run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanOptions {
@@ -305,7 +415,17 @@ impl ScanHandle {
     /// Persistent handles never retain raw export records.
     /// Open handle for the new persistent, paged result APIs.
     pub fn persistent_store(&self) -> Option<result_store::ResultStore> {
-        self.inner.store.lock().expect("result store lock").clone()
+        let mut store = self
+            .inner
+            .store
+            .lock()
+            .expect("result store lock")
+            .clone()?;
+        // Finalization releases the cached store's lease. Reacquire it on the
+        // clone while holding the store mutex, so a concurrent delete cannot
+        // slip between a terminal-status check and an unprotected clone.
+        store.ensure_retention_lock().ok()?;
+        Some(store)
     }
 
     pub fn raw_export_records(&self) -> Vec<RawExportRecord> {
@@ -347,6 +467,20 @@ impl ScanHandle {
     }
     /// Run the scan to completion (blocking the calling task).
     pub async fn run(self, ctx: Arc<ScanContext>) -> ScanResult {
+        // Also cover direct callers of `run`; the spawned worker in
+        // `start_scan_inner` holds a second shared lease while the run is pending.
+        let _protection = match RunProtectionGuard::new_for_paths(
+            &crate::config::AppPaths::resolve(),
+            &self.progress().run_id,
+        ) {
+            Ok(protection) => protection,
+            Err(error) => {
+                return fail_scan_before_start(
+                    &self,
+                    format!("sidecar protection unavailable: {error:#}"),
+                );
+            }
+        };
         let opts = ctx.options.clone();
         let handle = self.clone();
         let (tables, selection_errors) = table_scan::select_tables_detailed(&ctx).await;
@@ -597,14 +731,54 @@ impl ScanHandle {
             ai_notes,
             persistence_notes,
         };
-        if let Some(store) = store {
+        if let Some(mut store) = store {
             if let Err(error) = store.finish_run(&summary).await {
                 summary
                     .persistence_notes
                     .push(format!("result store finalization failed: {error:#}"));
                 let _ = store.finish_run(&summary).await;
             }
+            // The handle cache may outlive the worker. Do not let its SQLite
+            // pool keep a shared retention lease forever; any concurrently
+            // returned clone still keeps its own Arc lease until it is dropped.
+            store.release_retention_lock();
+            if let Some(cached) = handle
+                .inner
+                .store
+                .lock()
+                .expect("result store lock")
+                .as_mut()
+            {
+                cached.release_retention_lock();
+            }
         }
+
+        // Apply the configured sidecar retention after final aggregation. All
+        // live handles (including this one) are protected; the guard removes
+        // the id only after the last handle/worker is dropped. A damaged or
+        // unreadable settings file skips automatic deletion rather than
+        // silently selecting the default retention policy.
+        let mut protected = retention_protected_run_ids();
+        protected.insert(summary.run_id.clone());
+        match crate::config::try_load_settings(&paths) {
+            Ok(settings) => {
+                let retention = settings.sidecar_retention();
+                match result_store::ResultStore::prune_runs(&paths, &retention, &protected) {
+                    Ok(report) if !report.failed_run_ids.is_empty() => {
+                        tracing::warn!(
+                            "sidecar retention pass partially failed: {}",
+                            report.failed_run_ids.join(", ")
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(error) => tracing::warn!("sidecar retention pass failed: {error:#}"),
+                }
+            }
+            Err(error) => {
+                tracing::warn!("sidecar retention settings unavailable; skipping pass: {error:#}");
+            }
+        }
+
         let persistent = handle.is_persistent_only();
         let result = ScanResult {
             summary,
@@ -759,11 +933,38 @@ pub fn start_persistent_scan(ctx: Arc<ScanContext>) -> ScanHandle {
     start_scan_inner(ctx, true)
 }
 
+fn fail_scan_before_start(handle: &ScanHandle, message: String) -> ScanResult {
+    // No sidecar was initialized on this path. Use the legacy result fallback
+    // so callers receive the stored failure instead of looking for a sidecar.
+    handle.inner.persistent_only.store(false, Ordering::SeqCst);
+    let run_id = handle.progress().run_id;
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let result = ScanResult {
+        summary: ScanSummary {
+            run_id: run_id.clone(),
+            status: ScanStatus::Failed,
+            started_at: now.clone(),
+            finished_at: Some(now),
+            persistence_notes: vec![message.clone()],
+            ..ScanSummary::default()
+        },
+        tables: Vec::new(),
+    };
+    {
+        let mut progress = handle.inner.progress.lock().expect("progress lock");
+        progress.status = ScanStatus::Failed;
+        progress.message = message;
+    }
+    *handle.inner.result.lock().expect("result lock") = Some(result.clone());
+    result
+}
+
 fn start_scan_inner(ctx: Arc<ScanContext>, persistent_only: bool) -> ScanHandle {
+    let run_id = format!("run-{}", uuid::Uuid::new_v4());
     let handle = ScanHandle {
         inner: Arc::new(ScanInner {
             progress: Mutex::new(ScanProgress {
-                run_id: format!("run-{}", uuid::Uuid::new_v4()),
+                run_id: run_id.clone(),
                 status: ScanStatus::Pending,
                 ..Default::default()
             }),
@@ -774,8 +975,23 @@ fn start_scan_inner(ctx: Arc<ScanContext>, persistent_only: bool) -> ScanHandle 
             persistent_only: AtomicBool::new(persistent_only),
         }),
     };
+    // Cover the pending interval as well as the active worker. Shared locks
+    // let the worker add its own lease without self-deadlocking; if the OS
+    // lock cannot be acquired, fail before any sidecar operation.
+    let protection =
+        match RunProtectionGuard::new_for_paths(&crate::config::AppPaths::resolve(), &run_id) {
+            Ok(protection) => protection,
+            Err(error) => {
+                fail_scan_before_start(
+                    &handle,
+                    format!("sidecar protection unavailable: {error:#}"),
+                );
+                return handle;
+            }
+        };
     let h = handle.clone();
     tokio::spawn(async move {
+        let _protection = protection;
         let result = h.clone().run(ctx).await;
         // Mark failed on panic-free error paths handled inside run().
         let _ = result;
@@ -833,6 +1049,21 @@ mod tests {
             },
             ai_verdict: None,
         }
+    }
+
+    #[test]
+    fn run_protection_leases_are_reference_counted() {
+        let run_id = format!("test-retention-{}", uuid::Uuid::new_v4().simple());
+        let first = RunProtectionGuard::new(&run_id);
+        let second = RunProtectionGuard::new(&run_id);
+        assert!(retention_protected_run_ids().contains(&run_id));
+        drop(first);
+        assert!(
+            retention_protected_run_ids().contains(&run_id),
+            "the remaining export/scan lease must stay protected"
+        );
+        drop(second);
+        assert!(!retention_protected_run_ids().contains(&run_id));
     }
 
     #[test]

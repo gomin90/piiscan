@@ -1,205 +1,172 @@
 <script lang="ts">
-import { onMount } from 'svelte';
-import { store } from './lib/store.svelte';
-import { api } from './lib/tauri';
-import { t } from './lib/i18n';
-import TitleBar from './components/TitleBar.svelte';
-import ActivityBar from './components/ActivityBar.svelte';
-import Sidebar from './components/Sidebar.svelte';
-import TabBar from './components/TabBar.svelte';
-import StatusBar from './components/StatusBar.svelte';
-import OutputPanel from './components/OutputPanel.svelte';
-import Breadcrumbs from './components/Breadcrumbs.svelte';
-import Icon from './components/Icon.svelte';
-import ScanView from './components/ScanView.svelte';
-import SettingsView from './components/SettingsView.svelte';
-import ResultView from './components/ResultView.svelte';
-import PersistentResultView from './components/PersistentResultView.svelte';
-import type { ColumnInfo, PersistentResultRef, ScanResult } from './lib/types';
+  import { onMount } from 'svelte';
+  import { store } from './lib/store.svelte';
+  import { api } from './lib/tauri';
+  import { t } from './lib/i18n';
+  import TitleBar from './components/TitleBar.svelte';
+  import ActivityBar from './components/ActivityBar.svelte';
+  import Sidebar from './components/Sidebar.svelte';
+  import TabBar from './components/TabBar.svelte';
+  import StatusBar from './components/StatusBar.svelte';
+  import OutputPanel from './components/OutputPanel.svelte';
+  import Breadcrumbs from './components/Breadcrumbs.svelte';
+  import Icon from './components/Icon.svelte';
+  import ScanView from './components/ScanView.svelte';
+  import SettingsView from './components/SettingsView.svelte';
+  import ResultView from './components/ResultView.svelte';
+  import PersistentResultView from './components/PersistentResultView.svelte';
+  import WorkspaceOverview from './components/WorkspaceOverview.svelte';
+  import ScanProgressView from './components/ScanProgressView.svelte';
+  import ReportView from './components/ReportView.svelte';
+  import DetailPanel from './components/DetailPanel.svelte';
+  import CommandPalette from './components/CommandPalette.svelte';
+  import SplitHandle from './components/SplitHandle.svelte';
+  import type { ColumnInfo, PersistentResultRef, ScanResult } from './lib/types';
 
-interface ColumnsPayload {
-  connId: string;
-  schema: string;
-  table: string;
-}
-
-let columns = $state<ColumnInfo[]>([]);
-let columnsError = $state<string | null>(null);
-
-const activeTab = $derived(store.activeTab);
-const persistentRunId = $derived.by(() => {
-  const payload = activeTab?.payload;
-  if (payload && typeof payload === 'object' && 'runId' in payload) {
-    return (payload as PersistentResultRef).runId;
+  interface ColumnsPayload {
+    connId: string;
+    schema: string;
+    table: string;
   }
-  return null;
-});
 
-// load columns whenever a columns-tab becomes active
-$effect(() => {
-  const tab = store.activeTab;
-  if (!tab || tab.kind !== 'columns') return;
-  const p = tab.payload as ColumnsPayload | undefined;
-  if (!p) return;
-  void (async () => {
-    try {
-      columnsError = null;
-      columns = await api.explorerColumns(p.connId, p.schema, p.table);
-    } catch (e) {
-      columnsError = e instanceof Error ? e.message : String(e);
-      columns = [];
+  let columns = $state<ColumnInfo[]>([]);
+  let columnsError = $state<string | null>(null);
+  let columnsLoading = $state(false);
+
+  const activeTab = $derived(store.activeTab);
+  const persistentRunId = $derived.by(() => {
+    const payload = activeTab?.payload;
+    if (payload && typeof payload === 'object' && 'runId' in payload) {
+      return (payload as PersistentResultRef).runId;
     }
-  })();
-});
+    return null;
+  });
+  const showDetail = $derived(store.detailOpen);
 
-onMount(() => {
-  void store.init();
-});
+  $effect(() => {
+    const tab = store.activeTab;
+    if (!tab || tab.kind !== 'columns') {
+      columns = [];
+      columnsError = null;
+      columnsLoading = false;
+      return;
+    }
+    const payload = tab.payload as ColumnsPayload | undefined;
+    if (!payload) {
+      columns = [];
+      columnsError = null;
+      columnsLoading = false;
+      return;
+    }
+    let cancelled = false;
+    columns = [];
+    columnsLoading = true;
+    columnsError = null;
+    void api.explorerColumns(payload.connId, payload.schema, payload.table)
+      .then((items) => { if (!cancelled) columns = items; })
+      .catch((e: unknown) => {
+        if (!cancelled) {
+          columnsError = e instanceof Error ? e.message : String(e);
+          columns = [];
+        }
+      })
+      .finally(() => { if (!cancelled) columnsLoading = false; });
+    return () => { cancelled = true; };
+  });
 
-// inline "add to scan targets" action for the columns editor (UX review P0:
-// scanning flow must not bounce back to the sidebar)
-const colsPayload = $derived.by(() => {
-  const tab = store.activeTab;
-  if (!tab || tab.kind !== 'columns') return null;
-  return (tab.payload as ColumnsPayload | undefined) ?? null;
-});
-const colsTarget = $derived(colsPayload ? `${colsPayload.schema}.${colsPayload.table}` : null);
-const colsSelected = $derived(colsTarget !== null && store.scanTargets.includes(colsTarget));
-function toggleColsTarget(): void {
-  if (colsTarget) store.toggleScanTarget(colsTarget);
-}
+  onMount(() => {
+    void store.init();
+  });
+
+  $effect(() => {
+    const theme = store.settings?.theme === 'light' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = theme;
+  });
+
+  const colsPayload = $derived.by(() => {
+    const tab = store.activeTab;
+    return tab?.kind === 'columns' ? (tab.payload as ColumnsPayload | undefined) ?? null : null;
+  });
+  const colsTarget = $derived(colsPayload ? `${colsPayload.schema}.${colsPayload.table}` : null);
+  const colsSelected = $derived(colsTarget !== null && store.scanTargets.includes(colsTarget));
+  function toggleColsTarget(): void {
+    if (colsTarget) store.toggleScanTarget(colsTarget);
+  }
+  function selectColumn(column: ColumnInfo): void {
+    const payload = colsPayload;
+    if (!payload) return;
+    store.selectDetail({
+      kind: 'column',
+      connId: payload.connId,
+      schema: payload.schema,
+      table: payload.table,
+      column,
+    });
+  }
 </script>
 
 <div class="shell app-shell">
   <TitleBar />
-  <div class="body">
+  <div
+    class="body workbench-body"
+    style={`--left-width:${store.leftWidth}px;--right-width:${store.rightWidth}px`}
+  >
     <ActivityBar />
-    <Sidebar />
-    <main class="editor {activeTab ? 'has-tab' : 'is-overview'}">
+    <div class="workbench-left"><Sidebar /></div>
+    <SplitHandle direction="vertical" label={t(store.lang, 'resize_explorer')} onResize={(delta) => store.resizeLeft(delta)} />
+    <main class="editor workbench-editor">
       <TabBar />
       <Breadcrumbs />
-      <div class="tab-content">
-        {#if !activeTab}
-          <section class="welcome" aria-labelledby="workspace-title">
-            <div class="welcome-hero">
-              <div class="hero-copy">
-                <div class="eyebrow"><span class="eyebrow-dot"></span>{t(store.lang, 'app_name')} · {t(store.lang, 'status')}</div>
-                <h1 id="workspace-title" class="welcome-title">{t(store.lang, 'app_name')}<span class="title-mark">.</span></h1>
-                <p class="welcome-sub">{t(store.lang, 'wm_sub')}</p>
-                <div class="hero-actions">
-                  <button class="btn btn-primary" onclick={() => store.selectActivity('scan')}>
-                    <Icon name="play" size={14} /> {t(store.lang, 'start_scan')}
-                  </button>
-                  <button class="btn btn-quiet" onclick={() => store.selectActivity('connections')}>
-                    <Icon name="database" size={14} /> {t(store.lang, 'connections')}
-                  </button>
+      <div class="workspace-main">
+        <div class="center-pane">
+          <div class="tab-content">
+            {#if !activeTab || activeTab.kind === 'overview'}
+              <WorkspaceOverview />
+            {:else if activeTab.kind === 'scan'}
+              <div class="view-frame"><ScanView /></div>
+            {:else if activeTab.kind === 'settings'}
+              <div class="view-frame"><SettingsView /></div>
+            {:else if activeTab.kind === 'progress'}
+              <div class="view-frame"><ScanProgressView /></div>
+            {:else if activeTab.kind === 'report'}
+              <div class="view-frame">
+                {#if persistentRunId}<ReportView runId={persistentRunId} />{:else}<div class="empty-hint">{t(store.lang, 'no_results')}</div>{/if}
+              </div>
+            {:else if activeTab.kind === 'result'}
+              <div class="view-frame">
+                {#if persistentRunId}
+                  <PersistentResultView runId={persistentRunId} />
+                {:else}
+                  <ResultView result={(activeTab.payload as ScanResult | null) ?? null} />
+                {/if}
+              </div>
+            {:else if activeTab.kind === 'columns'}
+              <div class="view-frame columns-view">
+                <div class="view-heading">
+                  <div><div class="section-kicker">{t(store.lang, 'explorer')}</div><h2 class="view-title">{colsTarget}</h2></div>
+                  {#if colsTarget}<button class="btn btn-sm {colsSelected ? 'btn-primary' : ''}" onclick={toggleColsTarget}><Icon name={colsSelected ? 'check' : 'plus'} size={12} />{t(store.lang, colsSelected ? 'remove_target_cols' : 'add_target_cols')}</button>{/if}
                 </div>
-              </div>
-              <div class="hero-art" aria-hidden="true">
-                <span class="art-orbit art-orbit-one"></span>
-                <span class="art-orbit art-orbit-two"></span>
-                <span class="art-shield"><Icon name="shield" size={76} sw={0.85} /></span>
-                <span class="art-spark art-spark-one"></span>
-                <span class="art-spark art-spark-two"></span>
-              </div>
-            </div>
-
-            <div class="welcome-metrics">
-              <article class="metric-card">
-                <span class="metric-label">{t(store.lang, 'connections')}</span>
-                <strong class="metric-value">{store.connections.length.toString().padStart(2, '0')}</strong>
-                <span class="metric-note">{store.activeConnection ? store.activeConnection.name : t(store.lang, 'no_connections')}</span>
-              </article>
-              <article class="metric-card metric-accent">
-                <span class="metric-label">{t(store.lang, 'scan_targets')}</span>
-                <strong class="metric-value">{store.scanTargets.length.toString().padStart(2, '0')}</strong>
-                <span class="metric-note">{t(store.lang, 'add_target')}</span>
-              </article>
-              <article class="metric-card">
-                <span class="metric-label">{t(store.lang, 'status')}</span>
-                <strong class="metric-value metric-text">{store.progress ? t(store.lang, `status_${store.progress.status}`) : t(store.lang, 'idle')}</strong>
-                <span class="metric-note">{store.progress ? `${store.progress.rows_scanned} ${t(store.lang, 'rows')}` : t(store.lang, 'wm_hint_scan')}</span>
-              </article>
-            </div>
-
-            <div class="welcome-steps">
-              <article class="step-card">
-                <span class="step-number">01</span>
-                <div><h3>{t(store.lang, 'scan_targets')}</h3><p>{t(store.lang, 'wm_hint_targets')}</p></div>
-                <Icon name="search" size={18} />
-              </article>
-              <article class="step-card">
-                <span class="step-number">02</span>
-                <div><h3>{t(store.lang, 'scan')}</h3><p>{t(store.lang, 'wm_hint_scan')}</p></div>
-                <Icon name="play" size={18} />
-              </article>
-              <article class="step-card">
-                <span class="step-number">03</span>
-                <div><h3>{t(store.lang, 'output')}</h3><p>{t(store.lang, 'wm_hint_output')}</p></div>
-                <Icon name="info" size={18} />
-              </article>
-            </div>
-          </section>
-        {:else if activeTab.kind === 'scan'}
-          <div class="view-frame"><ScanView /></div>
-        {:else if activeTab.kind === 'settings'}
-          <div class="view-frame"><SettingsView /></div>
-        {:else if activeTab.kind === 'result'}
-          <div class="view-frame">
-            {#if persistentRunId}
-              <PersistentResultView runId={persistentRunId} />
-            {:else}
-              <ResultView result={(activeTab.payload as ScanResult | null) ?? null} />
-            {/if}
-          </div>
-        {:else if activeTab.kind === 'columns'}
-          <div class="view-frame columns-view">
-            <div class="view-heading">
-              <div>
-                <div class="section-kicker">{t(store.lang, 'explorer')}</div>
-                <h2 class="view-title">{colsTarget}</h2>
-              </div>
-              {#if colsTarget}
-                <button class="btn btn-sm {colsSelected ? 'btn-primary' : ''}" onclick={toggleColsTarget}>
-                  <Icon name={colsSelected ? 'check' : 'plus'} size={12} />
-                  {t(store.lang, colsSelected ? 'remove_target_cols' : 'add_target_cols')}
-                </button>
-              {/if}
-            </div>
-            {#if columnsError}
-              <div class="error-box">{columnsError}</div>
-            {:else if columns.length === 0}
-              <div class="loading-state"><span class="loading-dot"></span><span class="dim">…</span></div>
-            {:else}
-              <div class="table-card">
-                <table class="grid-table">
-                  <thead>
-                    <tr>
-                      <th>#</th><th>{t(store.lang, 'name')}</th><th>{t(store.lang, 'col_type')}</th>
-                      <th>{t(store.lang, 'col_null')}</th><th>PK</th><th>{t(store.lang, 'col_maxlen')}</th><th>{t(store.lang, 'col_comment')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {#each columns as col (col.position)}
-                      <tr>
-                        <td class="mono dim">{col.position}</td>
-                        <td class="mono">{col.name}</td>
-                        <td class="mono">{col.data_type}</td>
-                        <td>{col.is_nullable ? '✓' : ''}</td>
-                        <td class="dim">{#if col.is_primary_key}<Icon name="key" size={12} />{/if}</td>
-                        <td class="mono">{col.max_length ?? '—'}</td>
-                        <td class="dim">{col.comment ?? ''}</td>
-                      </tr>
-                    {/each}
-                  </tbody>
-                </table>
+                {#if columnsError}<div class="error-box">{columnsError}</div>
+                {:else if columnsLoading}<div class="loading-state"><span class="loading-dot"></span>{t(store.lang, 'loading')}</div>
+                {:else if columns.length === 0}<div class="empty-hint">{t(store.lang, 'no_columns')}</div>
+                {:else}
+                  <div class="table-card"><table class="grid-table"><thead><tr><th>#</th><th>{t(store.lang, 'name')}</th><th>{t(store.lang, 'col_type')}</th><th>{t(store.lang, 'col_null')}</th><th>PK</th><th>{t(store.lang, 'col_maxlen')}</th><th>{t(store.lang, 'col_comment')}</th></tr></thead><tbody>
+                    {#each columns as col (col.position)}<tr class="selectable-row" tabindex="0" onclick={() => selectColumn(col)} onkeydown={(event) => { if (event.key === 'Enter') selectColumn(col); }}><td class="mono dim">{col.position}</td><td class="mono">{col.name}</td><td class="mono">{col.data_type}</td><td>{col.is_nullable ? '✓' : '—'}</td><td>{#if col.is_primary_key}<Icon name="key" size={12} />{/if}</td><td class="mono">{col.max_length ?? '—'}</td><td class="dim">{col.comment ?? ''}</td></tr>{/each}
+                  </tbody></table></div>
+                {/if}
               </div>
             {/if}
           </div>
+        </div>
+        {#if showDetail}
+          <SplitHandle direction="vertical" label={t(store.lang, 'resize_details')} onResize={(delta) => store.resizeRight(delta)} />
+          <DetailPanel />
         {/if}
       </div>
+      {#if store.outputOpen}<SplitHandle direction="horizontal" label={t(store.lang, 'resize_output')} onResize={(delta) => store.resizeOutput(delta)} />{/if}
       <OutputPanel />
     </main>
   </div>
   <StatusBar />
+  <CommandPalette />
 </div>

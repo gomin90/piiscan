@@ -37,7 +37,7 @@
 1. 기본 결과 DTO, HTML 보고서, 마스킹 CSV(`csv_masked`)에는 마스킹 프리뷰와 솔트 fingerprint를 사용하고, row key는 원값 대신 fingerprint로 저장/전송한다. DB 코멘트는 redaction과 길이 제한 후 표시한다.
 2. 2차 검토는 원본 셀 값을 전달하지 않는다. 외부 판정 API에는 마스킹 값과 정제된 컬럼 메타데이터만 전송하며, API 키는 설정 파일에 저장하지 않고 Jev는 `TYPESAFE_API_KEY`, BYO는 `PIISCAN_LLM_API_KEY`, Anthropic는 `ANTHROPIC_API_KEY`, Alibaba는 `DASHSCOPE_API_KEY` 환경 변수로만 읽는다.
 3. 로컬 GGUF/ONNX 파일 추론 runtime은 제공하지 않는다. 모델 파일은 다운로드·관리와 SHA-256 기록·검증을 지원하며, Jev·BYO·Anthropic·Alibaba는 별도 HTTP API에 연결한다. `PIISCAN_HOME`으로 포터블 모드도 사용할 수 있다.
-4. GUI와 CLI는 현재 OS keychain을 사용하지 않으며, 커넥션 비밀번호는 `connections.json`에 평문으로 저장된다. 화면에는 비밀번호를 제외한 요약을 표시하고, CLI의 `--json` 출력도 비밀번호를 제외한다.
+4. GUI와 CLI는 OS keychain을 사용하지 않는다. `connections.json`에는 비밀번호를 저장하지 않으며, GUI 입력값은 현재 앱 세션에만 유지한다. CLI는 `--password-env`/환경 변수(`PIISCAN_DB_PASSWORD` 기본) 또는 `--password-stdin`으로 실행마다 주입한다. 기존 `--password`도 유지하지만 저장하지 않으며, 화면/IPC/CLI JSON 요약에는 비밀번호를 노출하지 않는다. 기존 평문 값은 로드 시 secret store 확인 후 마이그레이션을 시도하고, 불가하면 파일에서 제거한다.
 5. HTML 보고서와 마스킹 CSV는 원본 PII/PK를 포함하지 않는다. **원본 PII·PK CSV(`csv`)는 사용자가 명시적으로 요청할 때만** 별도 생성된다. GUI는 저장 대화상자로 경로를 선택하며, 파일은 기존 파일을 덮어쓰지 않고 생성한다. Unix에서는 0600 권한으로 작성한다. `destination`이 없는 기존 IPC 클라이언트는 `runs/` 폴백을 사용할 수 있다.
 
 
@@ -184,16 +184,37 @@ OS별 data dir(Linux: `~/.local/share/piiscan`, macOS: `~/Library/Application Su
 piiscan/
 ├── models/            다운로드한 모델 파일
 ├── models.json        설치 모델 매니페스트 (SHA-256 등)
-├── runs/              마스킹 HTML 보고서 (브라우저로 즉시 열람)
+├── runs/              스캔 sidecar(`<run_id>.sqlite`)와 마스킹 HTML 보고서
 ├── logs/              로그 디렉터리 (파일 로거 미구현)
-├── connections.json   커넥션 정보 (비밀번호는 평문 저장, 출력에는 제외)
-├── settings.json      설정
+├── connections.json   커넥션 메타데이터/TLS 설정 (비밀번호 미저장)
+├── settings.json      설정 및 sidecar 보존 정책
 └── custom_rules.json  사용자 정의 규칙
 ```
 
-`runs/`와 `logs/`는 앱이 생성하는 디렉터리이며, 현재 스캔 결과 JSON 영속화는 지원하지 않습니다. HTML 보고서는 `runs/`에 생성해 바로 열 수 있고, GUI의 저장 내보내기는 저장 대화상자를 사용합니다.
+`runs/`에는 마스킹된 sample과 집계를 저장하는 스캔 sidecar와 HTML 보고서가 들어 있습니다. GUI의 저장 내보내기는 저장 대화상자를 사용합니다. sidecar는 `settings.json`의 `sidecar_retention_days`, `sidecar_max_runs`, `sidecar_max_bytes`(각 0=무제한)로 연령/개수/용량 기준 자동 정리하며, 실행 중인 스캔과 내보내기는 `runs/.locks/<run_id>.lock`의 OS 파일 잠금으로 보호합니다. CLI에서는 `runs list`, `runs delete <run_id>`, `runs prune`로 확인·삭제·정리를 할 수 있습니다.
 
-*Per-OS data dir (`~/.local/share/piiscan` on Linux, `~/Library/Application Support/piiscan` on macOS) holds model files, the model manifest, connections, settings, custom rules, and app-created run/log directories; scan-result JSON persistence and file logging are not currently implemented. `PIISCAN_HOME` enables portable mode.*
+*Per-OS data dir (`~/.local/share/piiscan` on Linux, `~/Library/Application Support/piiscan` on macOS) holds model files, the model manifest, password-free connection metadata, settings, custom rules, and app-created run/log directories. `PIISCAN_HOME` enables portable mode.*
+
+### 연결 자격증명·TLS·실행 보존 CLI 예시
+
+```bash
+# 환경 변수 이름만 저장하고 값은 저장하지 않음
+export PIISCAN_DB_PASSWORD='...'
+piiscan-cli conn add --name pg --kind postgres --host db.internal \
+  --user scanner --database app --password-env PIISCAN_DB_PASSWORD \
+  --ssl-mode verify-full --ssl-root-cert /abs/path/ca.pem
+
+# 실행마다 stdin으로 주입 (저장되지 않음)
+printf '%s\n' '...' | piiscan-cli conn test pg --password-stdin
+piiscan-cli scan --conn pg --password-stdin
+
+# 영속 실행 관리
+piiscan-cli runs list
+piiscan-cli runs delete run-...
+piiscan-cli runs prune
+```
+
+PostgreSQL은 `sslmode`(`disable|allow|prefer|require|verify-ca|verify-full`), MySQL은 `ssl-mode`(`disabled|preferred|required|verify_ca|verify_identity`)에 매핑되며, CA/클라이언트 인증서·키 경로도 연결 설정에 추가할 수 있습니다. SQLite는 TLS 설정을 거부합니다.
 
 ---
 
@@ -225,6 +246,8 @@ ui/         Svelte 5 + TypeScript + Vite 프론트엔드
 - 스캔 오케스트레이션
 - 메타데이터 휴리스틱 또는 Jev/BYO/Anthropic/Alibaba 외부 HTTP API 2차 검토
 - HTML 즉시 열람 / 저장 / 마스킹 CSV / 명시적 원본 PII CSV 내보내기
+- env/stdin/session 자격증명 주입, PostgreSQL/MySQL TLS 설정
+- sidecar 보존 기간·개수·용량 정책 및 실행 삭제
 
 ### 향후 기능 (M2/M3/M4)
 

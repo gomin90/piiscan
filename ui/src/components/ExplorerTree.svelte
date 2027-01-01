@@ -10,6 +10,12 @@ let schemas = $derived(store.schemas);
 let expanded = $state<Record<string, boolean>>({});
 let tablesBySchema = $state<Record<string, TableInfo[]>>({});
 let schemaError = $state<string | null>(null);
+let contextMenu = $state<{ x: number; y: number; table: TableInfo } | null>(null);
+let explorerGeneration = 0;
+
+function closeContextMenu(): void {
+  contextMenu = null;
+}
 
 interface ColumnsPayload {
   connId: string;
@@ -29,12 +35,14 @@ const selected = $derived.by(() => {
 $effect(() => {
   const connId = store.activeConnectionId;
   store.schemaRev; // re-run after connection saves (e.g. password re-entry)
+  explorerGeneration++;
   expanded = {};
   tablesBySchema = {};
   schemaError = null;
   if (!connId) return;
   void (async () => {
-    schemaError = await store.loadSchemas(connId);
+    const error = await store.loadSchemas(connId);
+    if (connId === store.activeConnectionId) schemaError = error;
   })();
 });
 
@@ -44,11 +52,19 @@ async function toggleSchema(schema: string): Promise<void> {
   const next = !expanded[schema];
   expanded = { ...expanded, [schema]: next };
   if (next && !tablesBySchema[schema]) {
+    const generation = explorerGeneration;
     try {
       const tables = await api.explorerTables(connId, schema);
+      if (
+        generation !== explorerGeneration ||
+        connId !== store.activeConnectionId ||
+        !expanded[schema]
+      ) return;
       tablesBySchema = { ...tablesBySchema, [schema]: tables };
     } catch (e) {
-      store.error(e, 'explorer_tables');
+      if (generation === explorerGeneration && connId === store.activeConnectionId) {
+        store.error(e, 'explorer_tables');
+      }
     }
   }
 }
@@ -60,12 +76,17 @@ function collapseAll(): void {
 async function reload(): Promise<void> {
   const connId = store.activeConnectionId;
   if (!connId) return;
+  explorerGeneration++;
+  tablesBySchema = {};
+  expanded = {};
   try {
-    schemas = await api.explorerSchemas(connId);
-    tablesBySchema = {};
-    expanded = {};
+    const error = await store.loadSchemas(connId);
+    if (connId === store.activeConnectionId) schemaError = error;
   } catch (e) {
-    store.error(e, 'explorer_schemas');
+    if (connId === store.activeConnectionId) {
+      schemaError = e instanceof Error ? e.message : String(e);
+      store.error(e, 'explorer_schemas');
+    }
   }
 }
 
@@ -73,15 +94,33 @@ function fullName(tbl: TableInfo): string {
   return `${tbl.schema}.${tbl.name}`;
 }
 
-function openColumns(schema: string, table: string): void {
+function openColumns(tbl: TableInfo): void {
   const connId = store.activeConnectionId;
   if (!connId) return;
+  const schema = tbl.schema;
+  const table = tbl.name;
+  store.selectDetail({
+    kind: 'table',
+    connId,
+    schema,
+    table,
+    tableKind: tbl.kind,
+    rowEstimate: tbl.row_estimate,
+    comment: tbl.comment,
+  });
   store.openTab({
     id: `tab-cols-${connId}-${schema}-${table}`,
     kind: 'columns',
     title: `${schema}.${table}`,
     payload: { connId, schema, table },
   });
+}
+
+function moveFocus(event: KeyboardEvent, direction: 1 | -1): void {
+  const current = event.currentTarget as HTMLElement;
+  const rows = Array.from(current.parentElement?.querySelectorAll<HTMLElement>('.tree-row') ?? []);
+  const index = rows.indexOf(current);
+  rows[index + direction]?.focus();
 }
 </script>
 
@@ -134,6 +173,9 @@ function openColumns(schema: string, table: string): void {
               } else if (e.key === 'ArrowLeft' && expanded[schema]) {
                 e.preventDefault();
                 void toggleSchema(schema);
+              } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                moveFocus(e, e.key === 'ArrowDown' ? 1 : -1);
               }
             }}
             onclick={() => void toggleSchema(schema)}
@@ -167,14 +209,21 @@ function openColumns(schema: string, table: string): void {
                   role="treeitem"
                   aria-selected={selected === fullName(tbl)}
                   tabindex="0"
-                  onclick={() => openColumns(tbl.schema, tbl.name)}
+                  onclick={() => openColumns(tbl)}
+                  oncontextmenu={(e) => {
+                    e.preventDefault();
+                    contextMenu = { x: e.clientX, y: e.clientY, table: tbl };
+                  }}
                   onkeydown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      openColumns(tbl.schema, tbl.name);
+                      openColumns(tbl);
                     } else if (e.key === ' ') {
                       e.preventDefault();
                       store.toggleScanTarget(fullName(tbl));
+                    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      moveFocus(e, e.key === 'ArrowDown' ? 1 : -1);
                     }
                   }}
                 >
@@ -206,3 +255,15 @@ function openColumns(schema: string, table: string): void {
     {/if}
   </div>
 </div>
+
+<svelte:window
+  onkeydown={(event) => { if (event.key === 'Escape') closeContextMenu(); }}
+  onclick={closeContextMenu}
+/>
+{#if contextMenu}
+  <div class="context-menu" style={`left:${contextMenu.x}px;top:${contextMenu.y}px`}>
+    <button onclick={() => { const table = contextMenu?.table; closeContextMenu(); if (table) openColumns(table); }}>{t(store.lang, 'open_columns')}</button>
+    <button onclick={() => { const table = contextMenu?.table; closeContextMenu(); if (table) store.toggleScanTarget(fullName(table)); }}>{t(store.lang, 'toggle_target')}</button>
+    <button onclick={closeContextMenu}>{t(store.lang, 'close')}</button>
+  </div>
+{/if}

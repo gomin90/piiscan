@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 Version line inherited from the legacy Python piiscan (v0.7.x, preserved on the
 `legacy-py` branch and its tags); the Rust rewrite picks up at 0.8.0.
 
+## [0.10.0] - 2027-01-01
+
+### Added
+- Persistent scan runs, paged result storage, report exports, run history, deletion and retention management with lease/lock protection.
+- Runtime credential injection through environment variables or stdin, dialect-specific TLS settings, and no OS keychain persistence in GUI/CLI.
+- Workbench GUI improvements, persistent dark/light theme settings, and keychain-independent credential handling.
+- PostgreSQL/MySQL integration and performance benchmark harnesses.
+
+### Fixed
+- Fail-closed settings and retention handling, sidecar lifecycle errors, and GUI development/production launch paths.
+
 ## [0.9.0] - 2026-12-31
 
 ### Added

@@ -71,7 +71,7 @@ GUI가 기본 인터페이스다 (CLI는 보조).
 - InstalledModel: `{key, repo, file, files, display_name, kind, size_bytes, sha256?, installed_at, source}`
 - HubModel: `{id, downloads, likes, pipeline_tag?, description?}`
 - HubFileInfo: `{rfilename, size?}`
-- Settings: `{language: "ko"|"en", scan_batch_size, scan_max_rows, scan_sample_rate, keep_detail_hits, keep_detail_samples, ai_enabled, ai_review_mode: "selective"|"all"|"none", ai_max_reviews_per_run, ai_cell_batch_size, active_judge_model?, active_ner_model?}`
+- Settings: `{language: "ko"|"en", theme: "dark"|"light", scan_batch_size, scan_max_rows, scan_sample_rate, keep_detail_hits, keep_detail_samples, ai_enabled, ai_review_mode: "selective"|"all"|"none", ai_max_reviews_per_run, ai_cell_batch_size, active_judge_model?, active_ner_model?}`
 - AiStatus: `{enabled, judge_backend, judge_model?, ner_backend, ner_model?, notes: string[]}`
 - ScanOptions(너가 구성): `{targets: {schema, table, key_column?}[], run_name?}`
 - ScanProgress: `{run_id, state: "running"|"done"|"cancelled"|"failed", phase, total_units, done_units, rows_scanned, hits, message, error?}`

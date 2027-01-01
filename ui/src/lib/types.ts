@@ -2,6 +2,7 @@
 // Rust structs are frozen; unknown/optional fields are rendered defensively.
 
 export type ConnectionKind = 'sqlite' | 'postgres' | 'mysql';
+export type SslMode = 'disable' | 'allow' | 'prefer' | 'require' | 'verify_ca' | 'verify_full';
 
 export interface ConnectionConfig {
   id?: string;
@@ -12,11 +13,18 @@ export interface ConnectionConfig {
   port?: number | null;
   /** Rust field name is `username` (serde snake_case over IPC). */
   username?: string | null;
+  /** Runtime/session value; never returned by redacted connection IPC. */
   password?: string | null;
+  /** Environment variable name, not the secret itself. */
+  password_env?: string | null;
   database?: string | null;
   /** Rust field name is `sqlite_path`. */
   sqlite_path?: string | null;
-  /** Whether a credential is stored (keychain/fallback). Redacted DTO only. */
+  ssl_mode?: SslMode | null;
+  ssl_root_cert?: string | null;
+  ssl_client_cert?: string | null;
+  ssl_client_key?: string | null;
+  /** Whether a session/environment credential is available at runtime. */
   has_password?: boolean;
   created_at?: string;
 }
@@ -99,10 +107,16 @@ export interface HubFileInfo {
 
 export interface Settings {
   language: 'ko' | 'en';
+  theme: 'dark' | 'light';
   scan_batch_size: number;
   scan_max_rows: number;
   scan_sample_rate: number;
   keep_detail_hits: number;
+  keep_detail_samples: number;
+  /** 0 disables each sidecar retention dimension. */
+  sidecar_retention_days: number;
+  sidecar_max_runs: number;
+  sidecar_max_bytes: number;
   ai_enabled: boolean;
   ai_review_mode: 'selective' | 'all' | 'none';
   ai_max_reviews_per_run: number;
@@ -279,6 +293,14 @@ export interface PersistentResultRef {
   runId: string;
 }
 
+/** Workspace-local record of a successfully completed export. No record values. */
+export interface SavedReport {
+  runId: string;
+  format: ExportFormat;
+  path: string;
+  timestamp: string;
+}
+
 // ---- P2 streaming export API ----
 export type ExportFormat = 'html' | 'csv' | 'csv_masked' | 'jsonl';
 
@@ -358,6 +380,14 @@ export interface StoredScanRun {
   scan_options: ScanOptions;
   rule_version: string;
   coverage: ScanStats;
+}
+
+export interface PruneReport {
+  removed_run_ids: string[];
+  removed_bytes: number;
+  remaining_runs: number;
+  remaining_bytes: number;
+  failed_run_ids: string[];
 }
 
 export interface TableSummaryRecord {

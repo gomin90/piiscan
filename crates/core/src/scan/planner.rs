@@ -164,23 +164,30 @@ async fn estimate_table(
             (rows, bytes, source.into())
         }
         DbKind::Postgres => {
-            let row = sqlx::query(
+            let schema_placeholder = ctx.kind.placeholder(1);
+            let table_placeholder = ctx.kind.placeholder(2);
+            let sql = format!(
                 "SELECT c.reltuples, pg_catalog.pg_total_relation_size(c.oid)
                  FROM pg_catalog.pg_class c
                  JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-                 WHERE n.nspname=?1 AND c.relname=?2",
-            )
-            .bind(&table.schema)
-            .bind(&table.name)
-            .fetch_optional(&ctx.pool)
-            .await
-            .ok()
-            .flatten();
+                 WHERE n.nspname={schema_placeholder} AND c.relname={table_placeholder}"
+            );
+            let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(&table.schema)
+                .bind(&table.name)
+                .fetch_optional(&ctx.pool)
+                .await
+                .ok()
+                .flatten();
             let rows = row.as_ref().and_then(|row| {
-                row.try_get::<Option<f64>, _>(0)
+                // pg_class.reltuples is REAL (float4), not DOUBLE. PostgreSQL
+                // uses -1 for "statistics not collected"; surface that as an
+                // unavailable estimate rather than a negative row count.
+                row.try_get::<Option<f32>, _>(0)
                     .ok()
                     .flatten()
                     .map(|value| value.round() as i64)
+                    .filter(|value| *value >= 0)
             });
             let bytes = row
                 .as_ref()
@@ -192,17 +199,20 @@ async fn estimate_table(
             )
         }
         DbKind::Mysql => {
-            let row = sqlx::query(
+            let schema_placeholder = ctx.kind.placeholder(1);
+            let table_placeholder = ctx.kind.placeholder(2);
+            let sql = format!(
                 "SELECT table_rows, data_length + index_length
                  FROM information_schema.tables
-                 WHERE table_schema=?1 AND table_name=?2",
-            )
-            .bind(&table.schema)
-            .bind(&table.name)
-            .fetch_optional(&ctx.pool)
-            .await
-            .ok()
-            .flatten();
+                 WHERE table_schema={schema_placeholder} AND table_name={table_placeholder}"
+            );
+            let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(&table.schema)
+                .bind(&table.name)
+                .fetch_optional(&ctx.pool)
+                .await
+                .ok()
+                .flatten();
             let rows = row
                 .as_ref()
                 .and_then(|row| row.try_get::<Option<i64>, _>(0).ok().flatten());
@@ -229,27 +239,33 @@ async fn index_count(ctx: &ScanContext, table: &TableInfo) -> Option<usize> {
                 Ok::<usize, anyhow::Error>(rows.len())
             }
             DbKind::Postgres => {
-                let rows = sqlx::query(
-                    "SELECT i.indexrelid FROM pg_catalog.pg_index i
+                let schema_placeholder = ctx.kind.placeholder(1);
+                let table_placeholder = ctx.kind.placeholder(2);
+                let sql = format!(
+                    "SELECT i.indexrelid::text FROM pg_catalog.pg_index i
                      JOIN pg_catalog.pg_class c ON c.oid=i.indrelid
                      JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-                     WHERE n.nspname=?1 AND c.relname=?2",
-                )
-                .bind(&table.schema)
-                .bind(&table.name)
-                .fetch_all(&ctx.pool)
-                .await?;
+                     WHERE n.nspname={schema_placeholder} AND c.relname={table_placeholder}"
+                );
+                let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(&table.schema)
+                    .bind(&table.name)
+                    .fetch_all(&ctx.pool)
+                    .await?;
                 Ok(rows.len())
             }
             DbKind::Mysql => {
-                let rows = sqlx::query(
+                let schema_placeholder = ctx.kind.placeholder(1);
+                let table_placeholder = ctx.kind.placeholder(2);
+                let sql = format!(
                     "SELECT DISTINCT index_name FROM information_schema.statistics
-                     WHERE table_schema=?1 AND table_name=?2",
-                )
-                .bind(&table.schema)
-                .bind(&table.name)
-                .fetch_all(&ctx.pool)
-                .await?;
+                     WHERE table_schema={schema_placeholder} AND table_name={table_placeholder}"
+                );
+                let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(&table.schema)
+                    .bind(&table.name)
+                    .fetch_all(&ctx.pool)
+                    .await?;
                 Ok(rows.len())
             }
         }
@@ -265,31 +281,37 @@ async fn partitioned(ctx: &ScanContext, table: &TableInfo) -> Option<bool> {
         match ctx.kind {
             DbKind::Sqlite => Ok::<bool, anyhow::Error>(false),
             DbKind::Postgres => {
-                let value = sqlx::query_scalar::<sqlx::Any, bool>(
+                let schema_placeholder = ctx.kind.placeholder(1);
+                let table_placeholder = ctx.kind.placeholder(2);
+                let sql = format!(
                     "SELECT EXISTS (
                        SELECT 1 FROM pg_catalog.pg_partitioned_table p
                        WHERE p.partrelid=c.oid
                      )
                      FROM pg_catalog.pg_class c
                      JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-                     WHERE n.nspname=?1 AND c.relname=?2",
-                )
-                .bind(&table.schema)
-                .bind(&table.name)
-                .fetch_one(&ctx.pool)
-                .await?;
+                     WHERE n.nspname={schema_placeholder} AND c.relname={table_placeholder}"
+                );
+                let value = sqlx::query_scalar::<sqlx::Any, bool>(sqlx::AssertSqlSafe(sql))
+                    .bind(&table.schema)
+                    .bind(&table.name)
+                    .fetch_one(&ctx.pool)
+                    .await?;
                 Ok(value)
             }
             DbKind::Mysql => {
-                let row = sqlx::query(
+                let schema_placeholder = ctx.kind.placeholder(1);
+                let table_placeholder = ctx.kind.placeholder(2);
+                let sql = format!(
                     "SELECT partition_name FROM information_schema.partitions
-                     WHERE table_schema=?1 AND table_name=?2
-                       AND partition_name IS NOT NULL LIMIT 1",
-                )
-                .bind(&table.schema)
-                .bind(&table.name)
-                .fetch_optional(&ctx.pool)
-                .await?;
+                     WHERE table_schema={schema_placeholder} AND table_name={table_placeholder}
+                       AND partition_name IS NOT NULL LIMIT 1"
+                );
+                let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(&table.schema)
+                    .bind(&table.name)
+                    .fetch_optional(&ctx.pool)
+                    .await?;
                 Ok(row.is_some())
             }
         }

@@ -454,6 +454,12 @@ async fn p1_persistent_handle_uses_store_instead_of_legacy_result() {
     let bytes = std::fs::read(store.path()).expect("read persistent sidecar");
     let text = String::from_utf8_lossy(&bytes);
     assert!(!text.contains("persistent1@example.com"));
+
+    // A cached terminal handle can reacquire a shared lease on a clone. The
+    // returned store therefore remains protected until the caller drops it.
+    assert!(ResultStore::delete_run(&paths, &progress.run_id).is_err());
+    drop(store);
+    assert!(ResultStore::delete_run(&paths, &progress.run_id).expect("delete after reader"));
 }
 
 #[tokio::test]
@@ -519,4 +525,38 @@ async fn p1_cancel_waits_for_final_persistent_progress() {
         .expect("final run")
         .expect("final run row");
     assert!(matches!(run.summary.status, ScanStatus::Cancelled));
+}
+
+#[tokio::test]
+async fn p1_prestart_persistent_failure_keeps_legacy_failure_result() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let _home_guard = isolate_home(dir.path()).await;
+    let paths = AppPaths::resolve();
+    paths.ensure_dirs().expect("data dirs");
+    // Force lock-file creation to fail before a worker or sidecar can start.
+    std::fs::write(paths.runs_dir().join(".locks"), b"not a directory")
+        .expect("invalid lock directory fixture");
+    let db_path = dir.path().join("prestart.db");
+    let (fixture, pool) = open_fixture(&db_path).await;
+    fixture.close().await;
+
+    let handle = start_persistent_scan(context(pool, &paths));
+    assert!(!handle.is_persistent_only());
+    let result = handle.result().expect("stored pre-start failure");
+    assert!(matches!(result.summary.status, ScanStatus::Failed));
+    assert!(result
+        .summary
+        .persistence_notes
+        .iter()
+        .any(|note| note.contains("sidecar protection unavailable")));
+    assert!(!paths
+        .runs_dir()
+        .read_dir()
+        .expect("runs directory")
+        .any(|entry| entry
+            .expect("run entry")
+            .path()
+            .extension()
+            .and_then(|value| value.to_str())
+            == Some("sqlite")));
 }

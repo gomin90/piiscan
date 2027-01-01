@@ -1385,6 +1385,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fs2"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9564fc758e15025b46aa6643b1b77d047d1a56a1aea6e01002ac0c7026876213"
+dependencies = [
+ "libc",
+ "winapi",
+]
+
+[[package]]
 name = "funty"
 version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3263,7 +3273,7 @@ dependencies = [
 
 [[package]]
 name = "piiscan-app"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3285,7 +3295,7 @@ dependencies = [
 
 [[package]]
 name = "piiscan-cli"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3299,11 +3309,12 @@ dependencies = [
 
 [[package]]
 name = "piiscan-core"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "chrono",
  "dirs",
+ "fs2",
  "futures",
  "hex",
  "keyring",

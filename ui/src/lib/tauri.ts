@@ -17,6 +17,7 @@ import type {
   TestResult,
   ColumnInfo,
   Page,
+  PruneReport,
   ResultSort,
   PlanReport,
   StoredScanRun,
@@ -78,6 +79,10 @@ export const api = {
     cmd<PlanReport>('scan_plan', { connId, options }),
   scanRunSummary: (runId: string) =>
     cmd<StoredScanRun>('scan_run_summary', { runId }),
+  scanRunsList: (limit = 50, offset = 0) =>
+    cmd<Page<StoredScanRun>>('scan_runs_list', { limit, offset }),
+  scanRunDelete: (runId: string) => cmd<boolean>('scan_run_delete', { runId }),
+  scanRunsPrune: () => cmd<PruneReport>('scan_runs_prune'),
   scanTableSummaries: (
     runId: string,
     tableId?: string,
@@ -88,6 +93,24 @@ export const api = {
     cmd<Page<TableSummaryRecord>>('scan_table_summaries_sorted', {
       runId,
       tableId: tableId ?? null,
+      limit,
+      offset,
+      sort: sort ?? null,
+    }),
+  scanTableSummariesFiltered: (
+    runId: string,
+    tableId?: string,
+    search?: string,
+    status?: string,
+    limit = 50,
+    offset = 0,
+    sort?: ResultSort,
+  ) =>
+    cmd<Page<TableSummaryRecord>>('scan_table_summaries_filtered', {
+      runId,
+      tableId: tableId ?? null,
+      search: search ?? null,
+      status: status ?? null,
       limit,
       offset,
       sort: sort ?? null,
@@ -126,6 +149,28 @@ export const api = {
       columnId: columnId ?? null,
       piiType: piiType ?? null,
       search: search ?? null,
+      limit,
+      offset,
+      sort: sort ?? null,
+    }),
+  scanFindingSamplesFiltered: (
+    runId: string,
+    tableId?: string,
+    columnId?: string,
+    piiType?: string,
+    search?: string,
+    minConfidence?: number,
+    limit = 50,
+    offset = 0,
+    sort?: ResultSort,
+  ) =>
+    cmd<Page<FindingSampleRecord>>('scan_finding_samples_filtered', {
+      runId,
+      tableId: tableId ?? null,
+      columnId: columnId ?? null,
+      piiType: piiType ?? null,
+      search: search ?? null,
+      minConfidence: minConfidence ?? null,
       limit,
       offset,
       sort: sort ?? null,

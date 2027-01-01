@@ -1,0 +1,35 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: piiscan-postgres
+    environment:
+      POSTGRES_USER: piiscan
+      POSTGRES_PASSWORD: piiscan_test_pw
+      POSTGRES_DB: piiscan_test
+    ports:
+      - "127.0.0.1:55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U piiscan -d piiscan_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+    restart: unless-stopped
+
+  mysql:
+    image: mysql:8.4
+    container_name: piiscan-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root_test_pw
+      MYSQL_DATABASE: piiscan_test
+      MYSQL_USER: piiscan
+      MYSQL_PASSWORD: piiscan_test_pw
+    ports:
+      - "127.0.0.1:53306:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u piiscan -ppiiscan_test_pw"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+    restart: unless-stopped

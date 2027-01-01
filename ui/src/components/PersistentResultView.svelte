@@ -1,116 +1,84 @@
 <script lang="ts">
   import { store } from '../lib/store.svelte';
   import { t } from '../lib/i18n';
-  import Badge from './Badge.svelte';
   import { api } from '../lib/tauri';
+  import { clampPageSize } from '../lib/workbenchMetrics';
   import type {
+    ColumnSummaryRecord,
+    ExportFormat,
     FindingSampleRecord,
     Page,
+    ResultSort,
     StoredScanRun,
     TableSummaryRecord,
-    ExportFormat,
   } from '../lib/types';
+  import Badge from './Badge.svelte';
+  import Icon from './Icon.svelte';
 
   let { runId }: { runId: string } = $props();
-  const PAGE_SIZE = 50;
+  type ResultSection = 'tables' | 'columns' | 'findings';
+
   let run = $state<StoredScanRun | null>(null);
+  let runLoading = $state(false);
+  let runError = $state<string | null>(null);
+  let section = $state<ResultSection>('tables');
+  let pageSize = $state(25);
   let tables = $state<Page<TableSummaryRecord> | null>(null);
-  let samples = $state<Page<FindingSampleRecord> | null>(null);
+  let columns = $state<Page<ColumnSummaryRecord> | null>(null);
+  let findings = $state<Page<FindingSampleRecord> | null>(null);
   let tableOffset = $state(0);
-  let sampleOffset = $state(0);
-  let loading = $state(false);
-  let error = $state<string | null>(null);
+  let columnOffset = $state(0);
+  let findingOffset = $state(0);
+  let selectedTableId = $state<string | null>(null);
+  let tableLoading = $state(false);
+  let columnLoading = $state(false);
+  let findingLoading = $state(false);
+  let tableError = $state<string | null>(null);
+  let columnError = $state<string | null>(null);
+  let findingError = $state<string | null>(null);
+  let tableRequest = 0;
+  let columnRequest = 0;
+  let findingRequest = 0;
+  let initializeRequest = 0;
+
+  const loading = $derived(
+    section === 'tables' ? tableLoading : section === 'columns' ? columnLoading : findingLoading,
+  );
+  const error = $derived(
+    runError ?? (section === 'tables' ? tableError : section === 'columns' ? columnError : findingError),
+  );
+
+  let tableSearch = $state('');
+  let tableStatus = $state('');
+  let tableSort = $state<ResultSort>({ column: 'table_id', descending: false });
+  let columnSearch = $state('');
+  let columnPiiType = $state('');
+  let columnSort = $state<ResultSort>({ column: 'column_id', descending: false });
+  let findingTable = $state('');
+  let findingColumn = $state('');
+  let findingPiiType = $state('');
+  let findingSearch = $state('');
+  let findingMinConfidence = $state('');
+  let findingSort = $state<ResultSort>({ column: 'id', descending: false });
+
   let exportMessage = $state<string | null>(null);
   let exporting = $state(false);
   let opening = $state(false);
-  let requestSeq = 0;
 
   const summary = $derived(run?.summary ?? null);
+  const sampledCoverage = $derived(
+    run && (run.coverage.rows_sampled < run.coverage.rows_fetched || run.scan_options.sample_rate < 1),
+  );
 
   function errText(e: unknown): string {
     return e instanceof Error ? e.message : String(e);
   }
 
-  async function loadRun(id: string, nextTableOffset: number, nextSampleOffset: number): Promise<void> {
-    const seq = ++requestSeq;
-    loading = true;
-    error = null;
-    try {
-      const [stored, tablePage, samplePage] = await Promise.all([
-        api.scanRunSummary(id),
-        api.scanTableSummaries(id, undefined, PAGE_SIZE, nextTableOffset),
-        api.scanFindingSamples(id, undefined, undefined, undefined, undefined, PAGE_SIZE, nextSampleOffset),
-      ]);
-      if (seq !== requestSeq) return;
-      run = stored;
-      tables = tablePage;
-      samples = samplePage;
-      tableOffset = nextTableOffset;
-      sampleOffset = nextSampleOffset;
-    } catch (e) {
-      if (seq === requestSeq) error = errText(e);
-    } finally {
-      if (seq === requestSeq) loading = false;
-    }
-  }
-
-  $effect(() => {
-    const id = runId;
-    void loadRun(id, 0, 0);
-  });
-
-  async function exportReport(format: ExportFormat): Promise<void> {
-    if (exporting) return;
-    exporting = true;
-    exportMessage = null;
-    try {
-      const destination = await api.chooseExportPath(format);
-      if (!destination) return;
-      const path = await api.exportReport(runId, format, destination);
-      const label = format === 'html' ? 'HTML' : format === 'jsonl' ? 'JSONL' : '마스킹 CSV';
-      exportMessage = `${label} 저장: ${path}`;
-      store.info(exportMessage);
-    } catch (e) {
-      exportMessage = `저장 실패: ${errText(e)}`;
-      store.error(e, 'export_report');
-    } finally {
-      exporting = false;
-    }
-  }
-
-  async function cancelExport(): Promise<void> {
-    if (!exporting) return;
-    try {
-      await api.exportCancel(runId);
-      exportMessage = '내보내기 취소 요청';
-      store.info(exportMessage);
-    } catch (e) {
-      exportMessage = `취소 실패: ${errText(e)}`;
-      store.error(e, 'export_cancel');
-    }
-  }
-
-  async function openHtmlReport(): Promise<void> {
-    if (opening) return;
-    opening = true;
-    exportMessage = null;
-    try {
-      const path = await api.openHtmlReport(runId);
-      exportMessage = `HTML 보고서 열기: ${path}`;
-      store.info(exportMessage);
-    } catch (e) {
-      exportMessage = `HTML 열기 실패: ${errText(e)}`;
-      store.error(e, 'open_html_report');
-    } finally {
-      opening = false;
-    }
-  }
-
   function statusTone(status: string): 'dim' | 'accent' | 'ok' | 'warn' | 'error' {
     if (status === 'done') return 'ok';
-    if (status === 'partial' || status === 'cancelled' || status === 'paused') return 'warn';
     if (status === 'failed') return 'error';
-    if (status === 'running') return 'accent';
+    if (status === 'partial' || status === 'cancelled' || status === 'paused') return 'warn';
+    if (status === 'running' || status === 'pending') return 'accent';
     return 'dim';
   }
 
@@ -122,108 +90,299 @@
 
   function fmtDt(iso: string): string {
     const date = new Date(iso);
-    if (isNaN(date.getTime())) return iso;
-    return date.toLocaleString(store.lang === 'ko' ? 'ko-KR' : 'en-US', {
-      month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
-    });
+    if (Number.isNaN(date.getTime())) return iso;
+    return date.toLocaleString(store.lang === 'ko' ? 'ko-KR' : 'en-US', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function numberText(value: number): string {
+    return value.toLocaleString(store.lang === 'ko' ? 'ko-KR' : 'en-US');
+  }
+
+  async function loadTables(offset = 0, id = runId): Promise<void> {
+    const seq = ++tableRequest;
+    tableLoading = true;
+    tableError = null;
+    try {
+      const page = await api.scanTableSummariesFiltered(
+        id,
+        undefined,
+        tableSearch.trim() || undefined,
+        tableStatus || undefined,
+        pageSize,
+        offset,
+        tableSort,
+      );
+      if (seq !== tableRequest || id !== runId) return;
+      tables = page;
+      tableOffset = offset;
+    } catch (e) {
+      if (seq === tableRequest && id === runId) tableError = errText(e);
+    } finally {
+      if (seq === tableRequest && id === runId) tableLoading = false;
+    }
+  }
+
+  async function loadColumns(offset = 0): Promise<void> {
+    const tableId = selectedTableId;
+    if (!tableId) return;
+    const id = runId;
+    const seq = ++columnRequest;
+    columnLoading = true;
+    columnError = null;
+    try {
+      const page = await api.scanColumnSummaries(
+        id,
+        tableId,
+        columnPiiType.trim() || undefined,
+        columnSearch.trim() || undefined,
+        pageSize,
+        offset,
+        columnSort,
+      );
+      if (seq !== columnRequest || id !== runId || tableId !== selectedTableId) return;
+      columns = page;
+      columnOffset = offset;
+    } catch (e) {
+      if (seq === columnRequest && id === runId && tableId === selectedTableId) columnError = errText(e);
+    } finally {
+      if (seq === columnRequest && id === runId && tableId === selectedTableId) columnLoading = false;
+    }
+  }
+
+  async function loadFindings(offset = 0): Promise<void> {
+    const id = runId;
+    const seq = ++findingRequest;
+    findingLoading = true;
+    findingError = null;
+    try {
+      const page = await api.scanFindingSamplesFiltered(
+        id,
+        findingTable.trim() || undefined,
+        findingColumn.trim() || undefined,
+        findingPiiType.trim() || undefined,
+        findingSearch.trim() || undefined,
+        findingMinConfidence === '' ? undefined : Number(findingMinConfidence),
+        pageSize,
+        offset,
+        findingSort,
+      );
+      if (seq !== findingRequest || id !== runId) return;
+      findings = page;
+      findingOffset = offset;
+    } catch (e) {
+      if (seq === findingRequest && id === runId) findingError = errText(e);
+    } finally {
+      if (seq === findingRequest && id === runId) findingLoading = false;
+    }
+  }
+
+  async function initialize(id: string): Promise<void> {
+    const seq = ++initializeRequest;
+    run = null;
+    runLoading = true;
+    runError = null;
+    // Invalidate every section request before clearing its data. The active
+    // section is loaded after the summary so run switches cannot leave a blank
+    // Findings/Columns view behind.
+    tableRequest++;
+    columnRequest++;
+    findingRequest++;
+    tableLoading = false;
+    columnLoading = false;
+    findingLoading = false;
+    tableError = null;
+    columnError = null;
+    findingError = null;
+    tables = null;
+    columns = null;
+    findings = null;
+    selectedTableId = null;
+    tableOffset = 0;
+    columnOffset = 0;
+    findingOffset = 0;
+    exportMessage = null;
+    try {
+      const stored = await api.scanRunSummary(id);
+      if (seq !== initializeRequest || id !== runId) return;
+      run = stored;
+      if (section === 'tables') await loadTables(0, id);
+      else if (section === 'findings') await loadFindings(0);
+      // Columns intentionally waits for a table selection.
+    } catch (e) {
+      if (seq === initializeRequest && id === runId) runError = errText(e);
+    } finally {
+      if (seq === initializeRequest && id === runId) runLoading = false;
+    }
+  }
+
+  $effect(() => {
+    const id = runId;
+    void initialize(id);
+    return () => { initializeRequest++; };
+  });
+
+  function changePageSize(event: Event): void {
+    pageSize = clampPageSize(Number((event.currentTarget as HTMLSelectElement).value), 25);
+    tableOffset = 0;
+    columnOffset = 0;
+    findingOffset = 0;
+    if (section === 'tables') void loadTables(0);
+    else if (section === 'columns') void loadColumns(0);
+    else void loadFindings(0);
+  }
+
+  function changeSection(next: ResultSection): void {
+    section = next;
+    if (next === 'tables') void loadTables(tableOffset);
+    else if (next === 'columns') void loadColumns(columnOffset);
+    else void loadFindings(findingOffset);
+  }
+
+  function browseColumns(tableId: string): void {
+    selectedTableId = tableId;
+    columnOffset = 0;
+    changeSection('columns');
+  }
+
+  function browseFindings(tableId?: string): void {
+    if (tableId !== undefined) findingTable = tableId;
+    findingOffset = 0;
+    changeSection('findings');
+  }
+
+  function selectTable(table: TableSummaryRecord): void {
+    store.selectDetail({ kind: 'table-summary', runId, table });
+  }
+
+  function selectColumn(column: ColumnSummaryRecord): void {
+    store.selectDetail({ kind: 'column-summary', runId, column });
+  }
+
+  function selectFinding(finding: FindingSampleRecord): void {
+    store.selectDetail({ kind: 'finding', runId, finding });
+  }
+
+  function toggleSort(current: ResultSort, column: string): ResultSort {
+    return { column, descending: current.column === column ? !current.descending : false };
+  }
+
+  async function exportReport(format: ExportFormat): Promise<void> {
+    const id = runId;
+    if (exporting) return;
+    exporting = true;
+    exportMessage = null;
+    try {
+      const destination = await api.chooseExportPath(format);
+      if (!destination) return;
+      const path = await api.exportReport(id, format, destination);
+      store.recordSavedReport({ runId: id, format, path, timestamp: new Date().toISOString() });
+      exportMessage = `${t(store.lang, 'report_saved')}: ${path}`;
+      store.info(exportMessage);
+    } catch (e) {
+      exportMessage = `${t(store.lang, 'export_failed')}: ${errText(e)}`;
+      store.error(e, 'export_report');
+    } finally {
+      exporting = false;
+    }
+  }
+
+  async function cancelExport(): Promise<void> {
+    const id = runId;
+    if (!exporting) return;
+    try {
+      await api.exportCancel(id);
+      exportMessage = t(store.lang, 'export_cancel_requested');
+      store.info(exportMessage);
+    } catch (e) {
+      store.error(e, 'export_cancel');
+    }
+  }
+
+  async function openHtmlReport(): Promise<void> {
+    const id = runId;
+    if (opening) return;
+    opening = true;
+    exportMessage = null;
+    try {
+      const path = await api.openHtmlReport(id);
+      exportMessage = `${t(store.lang, 'report_opened')}: ${path}`;
+      store.info(exportMessage);
+    } catch (e) {
+      store.error(e, 'open_html_report');
+    } finally {
+      opening = false;
+    }
   }
 </script>
 
-<div class="result-view">
-  {#if error}
-    <div class="error-box">{error}</div>
-  {/if}
-  {#if loading && !run}
-    <div class="loading-state"><span class="loading-dot"></span><span class="dim">결과를 불러오는 중…</span></div>
-  {/if}
+<div class="result-view persistent-result-view">
+  {#if error}<div class="error-box" role="alert">{error}</div>{/if}
+  {#if runLoading && !run}<div class="loading-state"><span class="loading-dot"></span>{t(store.lang, 'loading_results')}</div>{/if}
   {#if run && summary}
-    <div class="view-heading result-heading">
-      <div>
-        <h2 class="view-title">{t(store.lang, 'results')}</h2>
-        <p class="result-connection">{summary.connection_label}</p>
-      </div>
+    <div class="workbench-heading result-heading">
+      <div><div class="section-kicker">{t(store.lang, 'persistent_results')}</div><h2 class="view-title">{t(store.lang, 'scan_results')}</h2><p class="result-connection">{summary.connection_label} · <span class="mono">{runId}</span></p></div>
       <div class="export-actions">
-        <button class="btn btn-sm btn-primary" disabled={opening || exporting || store.devMock} onclick={() => void openHtmlReport()}>
-          {t(store.lang, 'open_html')}
-        </button>
-        <button class="btn btn-sm" disabled={exporting || store.devMock} onclick={() => void exportReport('html')}>
-          {t(store.lang, 'export_html')}
-        </button>
-        <button class="btn btn-sm" disabled={exporting || store.devMock} onclick={() => void exportReport('csv_masked')}>
-          {t(store.lang, 'export_csv_masked')}
-        </button>
-        <button class="btn btn-sm" disabled={exporting || store.devMock} onclick={() => void exportReport('jsonl')}>
-          JSONL
-        </button>
-        <button class="btn btn-sm" disabled={!exporting || store.devMock} onclick={() => void cancelExport()}>
-          내보내기 취소
-        </button>
+        <button class="btn btn-sm" disabled={opening || exporting || store.devMock} onclick={() => void openHtmlReport()}><Icon name="external-link" size={12} />{t(store.lang, 'open_html')}</button>
+        <button class="btn btn-sm" disabled={exporting || store.devMock} onclick={() => void exportReport('html')}>{t(store.lang, 'export_html')}</button>
+        <button class="btn btn-sm" disabled={exporting || store.devMock} onclick={() => void exportReport('csv_masked')}>{t(store.lang, 'export_csv_masked')}</button>
+        <button class="btn btn-sm" disabled={exporting || store.devMock} onclick={() => void exportReport('jsonl')}>JSONL</button>
+        <button class="btn btn-sm btn-danger" disabled={!exporting || store.devMock} onclick={() => void cancelExport()}>{t(store.lang, 'cancel_export')}</button>
       </div>
     </div>
-    <div class="dim export-privacy-note">영속 저장소에서 페이지 단위로 조회합니다. 원본 PII는 표시하지 않습니다.</div>
+    <div class="privacy-callout"><Icon name="shield" size={13} />{t(store.lang, 'persistent_privacy_note')}</div>
+    {#if store.devMock}<div class="dim">{t(store.lang, 'dev_export_unavailable')}</div>{/if}
     {#if exportMessage}<div class="export-message">{exportMessage}</div>{/if}
-    <div class="summary-grid">
-      <div class="summary-card"><div class="k">{t(store.lang, 'status')}</div><div class="v"><Badge text={t(store.lang, `status_${summary.status}`)} tone={statusTone(summary.status)} /></div></div>
-      <div class="summary-card"><div class="k">{t(store.lang, 'rows_scanned')}</div><div class="v mono">{summary.stats?.rows_analyzed ?? summary.rows_scanned}</div></div>
-      <div class="summary-card"><div class="k">{t(store.lang, 'hits')}</div><div class="v mono">{summary.findings_total}</div></div>
-      <div class="summary-card"><div class="k">{t(store.lang, 'period')}</div><div class="v mono">{fmtDur(summary.duration_ms)}</div></div>
-      <div class="summary-card"><div class="k">{t(store.lang, 'tables')}</div><div class="v mono">{summary.tables_done}/{summary.tables_total}</div></div>
-      <div class="summary-card"><div class="k">{t(store.lang, 'mode')}</div><div class="v mono">{summary.mode === 'full' ? t(store.lang, 'mode_full') : t(store.lang, 'mode_meta')}</div></div>
+
+    <div class="summary-strip">
+      <div><span>{t(store.lang, 'status')}</span><strong><Badge text={t(store.lang, `status_${summary.status}`)} tone={statusTone(summary.status)} /></strong></div>
+      <div><span>{t(store.lang, 'tables')}</span><strong class="mono">{summary.tables_done}/{summary.tables_total}</strong></div>
+      <div><span>{t(store.lang, 'rows_fetched')}</span><strong class="mono">{numberText(run.coverage.rows_fetched)}</strong></div>
+      <div><span>{t(store.lang, 'rows_sampled')}</span><strong class="mono">{numberText(run.coverage.rows_sampled)}</strong></div>
+      <div><span>{t(store.lang, 'rows_analyzed')}</span><strong class="mono">{numberText(run.coverage.rows_analyzed)}</strong></div>
+      <div><span>{t(store.lang, 'finding_count')}</span><strong class="mono">{numberText(summary.findings_total)}</strong></div>
+      <div><span>{t(store.lang, 'period')}</span><strong class="mono">{fmtDur(summary.duration_ms)}</strong></div>
     </div>
     <div class="result-meta mono">{fmtDt(summary.started_at)}{summary.finished_at ? ` → ${fmtDt(summary.finished_at)}` : ''}</div>
-    {#if summary.stats}
-      <div class="dim">{t(store.lang, 'rows_fetched')}: {summary.stats.rows_fetched} · {t(store.lang, 'rows_sampled')}: {summary.stats.rows_sampled} · {t(store.lang, 'rows_analyzed')}: {summary.stats.rows_analyzed}</div>
-    {/if}
-    {#if summary.persistence_notes?.length}
-      <div class="dim">{summary.persistence_notes.join(' · ')}</div>
-    {/if}
+    <p class="dim coverage-note">{t(store.lang, 'coverage_observed_note')}</p>
+    {#if sampledCoverage}<div class="warn-box coverage-warning"><Icon name="warning" size={13} />{t(store.lang, 'sampling_coverage_warning')}</div>{/if}
+    {#if summary.persistence_notes?.length}<div class="dim persistence-notes">{summary.persistence_notes.join(' · ')}</div>{/if}
 
-    <div class="section-title">{t(store.lang, 'per_table')} ({tables?.items.length ?? 0})</div>
-    {#if tables && tables.items.length > 0}
-      <div class="table-card">
-        <table class="grid-table">
-          <thead><tr><th>테이블</th><th>상태</th><th>읽은 행</th><th>샘플 행</th><th>분석 행</th><th>Finding</th><th>영향 행</th></tr></thead>
-          <tbody>
-            {#each tables.items as tbl (tbl.table_id)}
-              <tr>
-                <td class="mono">{tbl.schema}.{tbl.table}</td>
-                <td><Badge text={tbl.status} tone={statusTone(tbl.status)} /></td>
-                <td class="mono">{tbl.rows_fetched}</td>
-                <td class="mono">{tbl.rows_sampled}</td>
-                <td class="mono">{tbl.rows_analyzed}</td>
-                <td class="mono">{tbl.total_findings}</td>
-                <td class="mono">{tbl.affected_rows}</td>
-              </tr>
-              {#if tbl.error}<tr><td colspan="7" class="error-box">{tbl.error}</td></tr>{/if}
-            {/each}
-          </tbody>
-        </table>
+    <div class="result-toolbar">
+      <div class="panel-tabs result-section-tabs" role="tablist">
+        {#each ['tables', 'columns', 'findings'] as tab (tab)}
+          <button class="panel-tab {section === tab ? 'active' : ''}" role="tab" aria-selected={section === tab} onclick={() => changeSection(tab as ResultSection)}>{t(store.lang, `result_${tab}`)}</button>
+        {/each}
       </div>
-      <div class="export-actions">
-        <button class="btn btn-sm" disabled={loading || tableOffset === 0} onclick={() => void loadRun(runId, Math.max(0, tableOffset - PAGE_SIZE), sampleOffset)}>이전</button>
-        <span class="dim">{tableOffset + 1}–{tableOffset + tables.items.length}</span>
-        <button class="btn btn-sm" disabled={loading || !tables.has_more} onclick={() => void loadRun(runId, tableOffset + PAGE_SIZE, sampleOffset)}>다음</button>
+      <label class="page-size">{t(store.lang, 'page_size')}<select class="input" value={pageSize} onchange={changePageSize}><option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></label>
+    </div>
+
+    {#if section === 'tables'}
+      <div class="filter-bar">
+        <input class="input" value={tableSearch} placeholder={t(store.lang, 'search_table')} aria-label={t(store.lang, 'search_table')} oninput={(e) => { tableSearch = e.currentTarget.value; tableOffset = 0; void loadTables(0); }} />
+        <select class="input" value={tableStatus} aria-label={t(store.lang, 'status')} onchange={(e) => { tableStatus = e.currentTarget.value; tableOffset = 0; void loadTables(0); }}><option value="">{t(store.lang, 'all')}</option><option value="done">{t(store.lang, 'status_done')}</option><option value="running">{t(store.lang, 'status_running')}</option><option value="failed">{t(store.lang, 'status_failed')}</option><option value="partial">{t(store.lang, 'status_partial')}</option><option value="cancelled">{t(store.lang, 'status_cancelled')}</option></select>
+        <select class="input" aria-label={t(store.lang, 'sort')} value={tableSort.column} onchange={(e) => { tableSort = toggleSort(tableSort, e.currentTarget.value); tableOffset = 0; void loadTables(0); }}><option value="table_id">{t(store.lang, 'table')}</option><option value="status">{t(store.lang, 'status')}</option><option value="rows_fetched">{t(store.lang, 'rows_fetched')}</option><option value="rows_sampled">{t(store.lang, 'rows_sampled')}</option><option value="rows_analyzed">{t(store.lang, 'rows_analyzed')}</option><option value="total_findings">{t(store.lang, 'finding_count')}</option><option value="affected_rows">{t(store.lang, 'affected_rows')}</option></select>
+        <button class="btn btn-sm" onclick={() => { tableSort = toggleSort(tableSort, tableSort.column); void loadTables(0); }}>{t(store.lang, 'sort')}: {tableSort.column} {tableSort.descending ? '↓' : '↑'}</button>
       </div>
-    {:else if !loading}
-      <div class="empty-hint">{t(store.lang, 'no_results')}</div>
-    {/if}
-    <div class="section-title">Finding samples ({samples?.items.length ?? 0})</div>
-    {#if samples && samples.items.length > 0}
-      {#each samples.items as sample (sample.id)}
-        <div class="finding-line finding-detail">
-          <div><strong class="mono">{sample.table_id}</strong> · {sample.column_id} · <strong>{sample.pii_type}</strong></div>
-          <div class="dim">{t(store.lang, 'rows')} {sample.row_no} · {t(store.lang, 'row_fingerprint')}: {sample.fingerprint}</div>
-          <div>{t(store.lang, 'masked_value')}: <span class="mono">{sample.masked_value || '—'}</span> · {t(store.lang, 'reason')}: {sample.evidence}</div>
-          <div class="dim">{(sample.confidence * 100).toFixed(0)}% · {sample.created_at}</div>
-        </div>
-      {/each}
-      <div class="export-actions">
-        <button class="btn btn-sm" disabled={loading || sampleOffset === 0} onclick={() => void loadRun(runId, tableOffset, Math.max(0, sampleOffset - PAGE_SIZE))}>이전</button>
-        <span class="dim">{sampleOffset + 1}–{sampleOffset + samples.items.length}</span>
-        <button class="btn btn-sm" disabled={loading || !samples.has_more} onclick={() => void loadRun(runId, tableOffset, sampleOffset + PAGE_SIZE)}>다음</button>
-      </div>
-    {:else if !loading}
-      <div class="empty-hint">{t(store.lang, 'no_results')}</div>
+      {#if loading}<div class="loading-state"><span class="loading-dot"></span>{t(store.lang, 'loading')}</div>{:else if !tables || tables.items.length === 0}<div class="empty-hint">{t(store.lang, 'no_results')}</div>{:else}
+        <div class="table-card"><table class="grid-table result-grid"><thead><tr><th>{t(store.lang, 'table')}</th><th>{t(store.lang, 'status')}</th><th>{t(store.lang, 'rows_fetched')}</th><th>{t(store.lang, 'rows_sampled')}</th><th>{t(store.lang, 'rows_analyzed')}</th><th>{t(store.lang, 'finding_count')}</th><th>{t(store.lang, 'affected_rows')}</th><th></th></tr></thead><tbody>
+          {#each tables.items as table (table.table_id)}<tr class="selectable-row {store.detailSelection?.kind === 'table-summary' && store.detailSelection.table.table_id === table.table_id ? 'selected' : ''}" onclick={() => selectTable(table)} onkeydown={(e) => { if (e.key === 'Enter') selectTable(table); }} tabindex="0"><td class="mono">{table.table_id}</td><td><Badge text={table.status} tone={statusTone(table.status)} /></td><td class="mono">{numberText(table.rows_fetched)}</td><td class="mono">{numberText(table.rows_sampled)}</td><td class="mono">{numberText(table.rows_analyzed)}</td><td class="mono">{numberText(table.total_findings)}</td><td class="mono">{numberText(table.affected_rows)}</td><td><div class="row"><button class="btn btn-sm" onclick={(e) => { e.stopPropagation(); browseColumns(table.table_id); }}>{t(store.lang, 'columns')}</button><button class="btn btn-sm" onclick={(e) => { e.stopPropagation(); browseFindings(table.table_id); }}>{t(store.lang, 'result_findings')}</button></div></td></tr>{#if table.error}<tr><td colspan="8" class="error-text">{table.error}</td></tr>{/if}{/each}
+        </tbody></table></div>
+        <div class="pagination-row"><button class="btn btn-sm" disabled={tableOffset === 0 || loading} onclick={() => void loadTables(Math.max(0, tableOffset - pageSize))}>{t(store.lang, 'previous')}</button><span class="dim">{tableOffset + 1}–{tableOffset + tables.items.length}</span><button class="btn btn-sm" disabled={!tables.has_more || loading} onclick={() => void loadTables(tableOffset + pageSize)}>{t(store.lang, 'next')}</button></div>
+      {/if}
+    {:else if section === 'columns'}
+      <div class="filter-bar"><span class="filter-context mono">{selectedTableId ?? t(store.lang, 'select_table_first')}</span><input class="input" value={columnSearch} placeholder={t(store.lang, 'search_column')} oninput={(e) => { columnSearch = e.currentTarget.value; columnOffset = 0; void loadColumns(0); }} /><input class="input" value={columnPiiType} placeholder={t(store.lang, 'filter_type')} oninput={(e) => { columnPiiType = e.currentTarget.value; columnOffset = 0; void loadColumns(0); }} /><select class="input" aria-label={t(store.lang, 'sort')} value={columnSort.column} onchange={(e) => { columnSort = toggleSort(columnSort, e.currentTarget.value); columnOffset = 0; void loadColumns(0); }}><option value="column_id">{t(store.lang, 'column')}</option><option value="pii_type">{t(store.lang, 'filter_type')}</option><option value="findings_count">{t(store.lang, 'finding_count')}</option><option value="affected_rows">{t(store.lang, 'affected_rows')}</option><option value="confidence">{t(store.lang, 'confidence')}</option><option value="risk_level">{t(store.lang, 'risk')}</option></select><button class="btn btn-sm" disabled={!selectedTableId} onclick={() => { columnSort = toggleSort(columnSort, columnSort.column); void loadColumns(0); }}>{t(store.lang, 'sort')}: {columnSort.column} {columnSort.descending ? '↓' : '↑'}</button></div>
+      {#if !selectedTableId}<div class="empty-hint">{t(store.lang, 'select_table_first')}</div>{:else if loading}<div class="loading-state"><span class="loading-dot"></span>{t(store.lang, 'loading')}</div>{:else if !columns || columns.items.length === 0}<div class="empty-hint">{t(store.lang, 'no_results')}</div>{:else}
+        <div class="table-card"><table class="grid-table result-grid"><thead><tr><th>{t(store.lang, 'column')}</th><th>{t(store.lang, 'filter_type')}</th><th>{t(store.lang, 'risk')}</th><th>{t(store.lang, 'finding_count')}</th><th>{t(store.lang, 'affected_rows')}</th><th>{t(store.lang, 'confidence')}</th><th>{t(store.lang, 'col_type')}</th></tr></thead><tbody>
+          {#each columns.items as column (`${column.column_id}:${column.pii_type}`)}<tr class="selectable-row" tabindex="0" onclick={() => selectColumn(column)} onkeydown={(e) => { if (e.key === 'Enter') selectColumn(column); }}><td class="mono">{column.column_id}</td><td><Badge text={column.pii_type} tone="warn" /></td><td><Badge text={column.risk_level} tone="accent" /></td><td class="mono">{numberText(column.findings_count)}</td><td class="mono">{numberText(column.affected_rows)}</td><td class="mono">{Math.round(column.confidence * 100)}%</td><td class="mono">{column.data_type}</td></tr>{/each}
+        </tbody></table></div>
+        <div class="pagination-row"><button class="btn btn-sm" disabled={columnOffset === 0 || loading} onclick={() => void loadColumns(Math.max(0, columnOffset - pageSize))}>{t(store.lang, 'previous')}</button><span class="dim">{columnOffset + 1}–{columnOffset + columns.items.length}</span><button class="btn btn-sm" disabled={!columns.has_more || loading} onclick={() => void loadColumns(columnOffset + pageSize)}>{t(store.lang, 'next')}</button></div>
+      {/if}
+    {:else}
+      <div class="filter-bar findings-filter"><input class="input" value={findingTable} placeholder={t(store.lang, 'table_id')} oninput={(e) => { findingTable = e.currentTarget.value; findingOffset = 0; void loadFindings(0); }} /><input class="input" value={findingColumn} placeholder={t(store.lang, 'column')} oninput={(e) => { findingColumn = e.currentTarget.value; findingOffset = 0; void loadFindings(0); }} /><input class="input" value={findingPiiType} placeholder={t(store.lang, 'filter_type')} oninput={(e) => { findingPiiType = e.currentTarget.value; findingOffset = 0; void loadFindings(0); }} /><input class="input" value={findingSearch} placeholder={t(store.lang, 'search_findings')} oninput={(e) => { findingSearch = e.currentTarget.value; findingOffset = 0; void loadFindings(0); }} /><select class="input" value={findingMinConfidence} aria-label={t(store.lang, 'min_confidence')} onchange={(e) => { findingMinConfidence = e.currentTarget.value; findingOffset = 0; void loadFindings(0); }}><option value="">{t(store.lang, 'all_confidence')}</option><option value="0.5">≥ 50%</option><option value="0.8">≥ 80%</option><option value="0.95">≥ 95%</option></select><select class="input" aria-label={t(store.lang, 'sort')} value={findingSort.column} onchange={(e) => { findingSort = toggleSort(findingSort, e.currentTarget.value); findingOffset = 0; void loadFindings(0); }}><option value="id">ID</option><option value="table_id">{t(store.lang, 'table')}</option><option value="column_id">{t(store.lang, 'column')}</option><option value="pii_type">{t(store.lang, 'filter_type')}</option><option value="row_no">{t(store.lang, 'row_no')}</option><option value="confidence">{t(store.lang, 'confidence')}</option><option value="created_at">{t(store.lang, 'timestamp')}</option></select><button class="btn btn-sm" onclick={() => { findingSort = toggleSort(findingSort, findingSort.column); void loadFindings(0); }}>{t(store.lang, 'sort')}: {findingSort.column} {findingSort.descending ? '↓' : '↑'}</button></div>
+      {#if loading}<div class="loading-state"><span class="loading-dot"></span>{t(store.lang, 'loading')}</div>{:else if !findings || findings.items.length === 0}<div class="empty-hint">{t(store.lang, 'no_results')}</div>{:else}
+        <div class="finding-grid">{#each findings.items as finding (finding.id)}<button class="finding-row selectable-row" onclick={() => selectFinding(finding)}><div class="finding-row-title"><span class="mono">{finding.table_id} / {finding.column_id}</span><Badge text={finding.pii_type} tone="warn" /><span class="mono">{Math.round(finding.confidence * 100)}%</span></div><div class="finding-masked mono">{t(store.lang, 'masked_value')}: {finding.masked_value || '—'}</div><div class="finding-meta mono">row_no={finding.row_no} · fingerprint={finding.fingerprint} · row_key={finding.row_key || '—'}</div><div class="finding-evidence">{t(store.lang, 'reason')}: {finding.evidence || '—'}</div></button>{/each}</div>
+        <div class="pagination-row"><button class="btn btn-sm" disabled={findingOffset === 0 || loading} onclick={() => void loadFindings(Math.max(0, findingOffset - pageSize))}>{t(store.lang, 'previous')}</button><span class="dim">{findingOffset + 1}–{findingOffset + findings.items.length}</span><button class="btn btn-sm" disabled={!findings.has_more || loading} onclick={() => void loadFindings(findingOffset + pageSize)}>{t(store.lang, 'next')}</button></div>
+      {/if}
     {/if}
   {/if}
 </div>
